@@ -20,7 +20,9 @@ let deleteTriggerButton = null;
 
 let ws = null;
 let reconnectTimer = null;
+let pollTimer = null;
 let currentRoom = getRoomFromUrl();
+let lastKnownClips = [];
 
 function getRoomFromUrl() {
   const params = new URLSearchParams(window.location.search);
@@ -237,6 +239,30 @@ async function fetchHistory(room) {
   const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/clips`);
   const data = await res.json();
   renderHistory(data.clips || []);
+  lastKnownClips = data.clips || [];
+  return data.clips || [];
+}
+
+function startPolling(room) {
+  stopPolling();
+  pollTimer = setInterval(async () => {
+    try {
+      const clips = await fetchHistory(room);
+      // Only re-render if clips changed
+      if (JSON.stringify(clips) !== JSON.stringify(lastKnownClips)) {
+        renderHistory(clips);
+      }
+    } catch (e) {
+      console.error("Polling error:", e);
+    }
+  }, 2000); // Poll every 2 seconds
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
 }
 
 function connect(room) {
@@ -244,6 +270,7 @@ function connect(room) {
     ws.close();
     ws = null;
   }
+  stopPolling();
 
   setStatus("", "Connecting…");
 
@@ -262,6 +289,7 @@ function connect(room) {
       const msg = JSON.parse(event.data);
       if (msg.type === "init" || msg.type === "update") {
         renderHistory(msg.clips || []);
+        lastKnownClips = msg.clips || [];
       }
     } catch {
       /* ignore */
@@ -273,7 +301,14 @@ function connect(room) {
     reconnectTimer = setTimeout(() => connect(currentRoom), 2000);
   };
 
-  ws.onerror = () => ws.close();
+  ws.onerror = () => {
+    console.log("WebSocket failed, falling back to polling");
+    ws.close();
+    // Fall back to polling after WebSocket fails
+    clearTimeout(reconnectTimer);
+    setStatus("connected", "Polling sync");
+    startPolling(room);
+  };
 }
 
 function sendContent() {
@@ -328,6 +363,7 @@ function switchRoom(room) {
   currentRoom = sanitized;
   roomInput.value = sanitized;
   setRoomInUrl(sanitized);
+  stopPolling();
   fetchHistory(sanitized);
   connect(sanitized);
 }
