@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Copy Paste — Sync Across Devices</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div class="bg-glow bg-glow-1"></div>
+    <div class="bg-glow bg-glow-2"></div>
+
+    <main class="container">
+      <header class="header">
+        <div class="logo">
+          <span class="logo-icon">⎘</span>
+          <div>
+            <h1>Copy Paste</h1>
+            <p class="subtitle">Sync text across your devices instantly</p>
+          </div>
+        </div>
+        <div class="status" id="status">
+          <span class="status-dot"></span>
+          <span class="status-text">Connecting…</span>
+        </div>
+      </header>
+
+      <section class="room-card">
+        <label for="roomInput">Room</label>
+        <div class="room-row">
+          <input
+            id="roomInput"
+            type="text"
+            placeholder="your-room-name"
+            maxlength="32"
+            spellcheck="false"
+          />
+          <button type="button" class="btn btn-ghost" id="shareBtn" title="Copy room link">
+            Share link
+          </button>
+        </div>
+        <p class="hint">Open the same room on another device to sync clipboard history.</p>
+      </section>
+
+      <section class="paste-card">
+        <label for="pasteArea">Paste here</label>
+        <textarea
+          id="pasteArea"
+          rows="4"
+          placeholder="Paste or type something, then send it to all devices in this room…"
+        ></textarea>
+        <div class="paste-actions">
+          <span class="char-count" id="charCount">0 chars</span>
+          <button type="button" class="btn btn-primary" id="sendBtn">
+            Send to room
+          </button>
+        </div>
+      </section>
+
+      <section class="history">
+        <div class="history-header">
+          <h2>Recent history</h2>
+          <span class="badge">Last 5</span>
+        </div>
+        <ul class="history-list" id="historyList">
+          <li class="empty-state">Nothing shared yet. Paste something above.</li>
+        </ul>
+      </section>
+    </main>
+
+    <div class="toast" id="toast" aria-live="polite"></div>
+
+    <div class="modal-backdrop" id="deleteModalBackdrop" aria-hidden="true">
+      <div class="modal" id="deleteModal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+        <h3 id="deleteModalTitle">Delete this item?</h3>
+        <p class="modal-message">This cannot be undone.</p>
+        <p class="modal-preview" id="deleteModalPreview"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="deleteModalCancel">Cancel</button>
+          <button type="button" class="btn btn-danger" id="deleteModalConfirm">
+            <span class="btn-text">Delete</span>
+            <span class="btn-loading">Deleting…</span>
+          </button>
+        </div>
+        <p class="modal-error" id="deleteModalError"></p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
