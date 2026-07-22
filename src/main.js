@@ -279,7 +279,19 @@ function connect(room) {
     `${protocol}//${window.location.host}/ws?room=${encodeURIComponent(room)}`
   );
 
+  // Set a timeout to fall back to polling if WebSocket doesn't connect quickly
+  const wsTimeout = setTimeout(() => {
+    if (ws && ws.readyState !== WebSocket.OPEN) {
+      console.log("WebSocket connection timeout, falling back to polling");
+      ws.close();
+      clearTimeout(reconnectTimer);
+      setStatus("connected", "Polling sync");
+      startPolling(room);
+    }
+  }, 3000); // 3 second timeout
+
   ws.onopen = () => {
+    clearTimeout(wsTimeout);
     setStatus("connected", "Live sync on");
     clearTimeout(reconnectTimer);
   };
@@ -297,11 +309,13 @@ function connect(room) {
   };
 
   ws.onclose = () => {
+    clearTimeout(wsTimeout);
     setStatus("disconnected", "Reconnecting…");
     reconnectTimer = setTimeout(() => connect(currentRoom), 2000);
   };
 
   ws.onerror = () => {
+    clearTimeout(wsTimeout);
     console.log("WebSocket failed, falling back to polling");
     ws.close();
     // Fall back to polling after WebSocket fails
