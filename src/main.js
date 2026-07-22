@@ -18,8 +18,6 @@ const deleteModalError = document.getElementById("deleteModalError");
 let pendingDeleteClipId = null;
 let deleteTriggerButton = null;
 
-let ws = null;
-let reconnectTimer = null;
 let pollTimer = null;
 let currentRoom = getRoomFromUrl();
 let lastKnownClips = [];
@@ -182,7 +180,6 @@ async function confirmDelete() {
 
   try {
     const itemElement = historyList.querySelector(`[data-clip-id="${pendingDeleteClipId}"]`);
-    const previousContent = itemElement ? itemElement.innerHTML : null;
 
     if (itemElement) {
       itemElement.style.opacity = "0";
@@ -190,17 +187,14 @@ async function confirmDelete() {
       itemElement.style.transition = "opacity 0.25s ease, transform 0.25s ease";
     }
 
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "delete", clipId: pendingDeleteClipId }));
-    } else {
-      const res = await fetch(
-        `/api/rooms/${encodeURIComponent(currentRoom)}/clips/${encodeURIComponent(pendingDeleteClipId)}`,
-        { method: "DELETE" }
-      );
-      if (!res.ok) throw new Error("Failed to delete");
-      const data = await res.json();
-      renderHistory(data.clips || []);
-    }
+    const res = await fetch(
+      `/api/rooms/${encodeURIComponent(currentRoom)}/clips/${encodeURIComponent(pendingDeleteClipId)}`,
+      { method: "DELETE" }
+    );
+    if (!res.ok) throw new Error("Failed to delete");
+    const data = await res.json();
+    renderHistory(data.clips || []);
+    lastKnownClips = data.clips || [];
 
     closeDeleteModal();
     showToast("Item deleted");
@@ -266,82 +260,14 @@ function stopPolling() {
 }
 
 function connect(room) {
-  if (ws) {
-    ws.close();
-    ws = null;
-  }
   stopPolling();
-
-  setStatus("", "Connecting…");
-
-  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  ws = new WebSocket(
-    `${protocol}//${window.location.host}/ws?room=${encodeURIComponent(room)}`
-  );
-
-  // Set a timeout to fall back to polling if WebSocket doesn't connect quickly
-  const wsTimeout = setTimeout(() => {
-    if (ws && ws.readyState !== WebSocket.OPEN) {
-      console.log("WebSocket connection timeout, falling back to polling");
-      ws.close();
-      clearTimeout(reconnectTimer);
-      setStatus("connected", "Polling sync");
-      startPolling(room);
-    }
-  }, 3000); // 3 second timeout
-
-  ws.onopen = () => {
-    clearTimeout(wsTimeout);
-    setStatus("connected", "Live sync on");
-    clearTimeout(reconnectTimer);
-  };
-
-  ws.onmessage = (event) => {
-    try {
-      const msg = JSON.parse(event.data);
-      if (msg.type === "init" || msg.type === "update") {
-        renderHistory(msg.clips || []);
-        lastKnownClips = msg.clips || [];
-      }
-    } catch {
-      /* ignore */
-    }
-  };
-
-  ws.onclose = () => {
-    clearTimeout(wsTimeout);
-    setStatus("disconnected", "Reconnecting…");
-    reconnectTimer = setTimeout(() => connect(currentRoom), 2000);
-  };
-
-  ws.onerror = () => {
-    clearTimeout(wsTimeout);
-    console.log("WebSocket failed, falling back to polling");
-    ws.close();
-    // Fall back to polling after WebSocket fails
-    clearTimeout(reconnectTimer);
-    setStatus("connected", "Polling sync");
-    startPolling(room);
-  };
+  setStatus("connected", "Polling sync");
+  startPolling(room);
 }
 
 function sendContent() {
   const content = pasteArea.value.trim();
   if (!content) return;
-
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    try {
-      ws.send(JSON.stringify({ type: "paste", content }));
-      pasteArea.value = "";
-      updateCharCount();
-      showToast("Sent to room");
-    } catch (e) {
-      console.error("WebSocket send error:", e);
-      showToast("Failed to send via WebSocket, trying fallback...");
-      fallbackSend(content);
-    }
-    return;
-  }
 
   fallbackSend(content);
 }

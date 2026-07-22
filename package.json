@@ -7,14 +7,17 @@
     "dev": "concurrently \"node server.js\" \"vite\"",
     "build": "vite build",
     "start": "node server.js",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "netlify": "netlify dev"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.39.0",
     "express": "^4.21.2",
     "ws": "^8.18.0"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",
+    "netlify-cli": "^17.0.0",
     "vite": "^6.3.5"
   }
 }
