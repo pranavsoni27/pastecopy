@@ -281,26 +281,42 @@ function sendContent() {
   if (!content) return;
 
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: "paste", content }));
-    pasteArea.value = "";
-    updateCharCount();
-    showToast("Sent to room");
+    try {
+      ws.send(JSON.stringify({ type: "paste", content }));
+      pasteArea.value = "";
+      updateCharCount();
+      showToast("Sent to room");
+    } catch (e) {
+      console.error("WebSocket send error:", e);
+      showToast("Failed to send via WebSocket, trying fallback...");
+      fallbackSend(content);
+    }
     return;
   }
 
+  fallbackSend(content);
+}
+
+function fallbackSend(content) {
   fetch(`/api/rooms/${encodeURIComponent(currentRoom)}/clips`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content }),
   })
-    .then((res) => res.json())
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    })
     .then((data) => {
       renderHistory(data.clips || []);
       pasteArea.value = "";
       updateCharCount();
       showToast("Sent to room");
     })
-    .catch(() => showToast("Failed to send"));
+    .catch((error) => {
+      console.error("Fetch error:", error);
+      showToast("Failed to send. Check connection.");
+    });
 }
 
 function updateCharCount() {
