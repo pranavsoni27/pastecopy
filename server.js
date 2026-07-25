@@ -3,42 +3,23 @@ import http from "http";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { WebSocketServer } from "ws";
+import { createClient } from "@supabase/supabase-js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const app = express();
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: "/ws" });
 
-const DATA_DIR = path.join(__dirname, "data");
-const DATA_FILE = path.join(DATA_DIR, "clips.json");
 const DIST_DIR = path.join(__dirname, "dist");
 const MAX_HISTORY = 5;
 const PORT = process.env.PORT || 3000;
 
+// Supabase configuration
+const supabaseUrl = "https://hwpmiqmldjqjidjxivsa.supabase.co";
+const supabaseKey = "sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_";
+const supabase = createClient(supabaseUrl, supabaseKey);
+
 app.use(express.json({ limit: "1mb" }));
-
-function ensureDataFile() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(DATA_FILE)) {
-    fs.writeFileSync(DATA_FILE, JSON.stringify({ rooms: {} }, null, 2));
-  }
-}
-
-function readData() {
-  ensureDataFile();
-  try {
-    return JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
-  } catch {
-    return { rooms: {} };
-  }
-}
-
-function writeData(data) {
-  ensureDataFile();
-  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
-}
 
 function sanitizeRoomId(roomId) {
   return (
@@ -49,112 +30,164 @@ function sanitizeRoomId(roomId) {
   );
 }
 
-function getRoomClips(roomId) {
-  const data = readData();
+async function getRoomClips(roomId) {
   const id = sanitizeRoomId(roomId);
-  return data.rooms[id] || [];
+
+  // Clean up expired clips
+  const now = new Date().toISOString();
+  await supabase.from("clips").delete().lt("expires_at", now);
+
+  const { data, error } = await supabase
+    .from("clips")
+    .select("*")
+    .eq("room_id", id)
+    .order("created_at", { ascending: false })
+    .limit(5);
+
+  if (error) throw error;
+
+  return data.map((clip) => ({
+    id: clip.id,
+    content: clip.content,
+    createdAt: clip.created_at,
+    expiresAt: clip.expires_at,
+  }));
 }
 
-function addClip(roomId, content) {
-  const data = readData();
+async function addClip(roomId, content) {
   const id = sanitizeRoomId(roomId);
-  const clips = data.rooms[id] || [];
 
-  const newClip = {
-    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-    content: String(content).slice(0, 50000),
-    createdAt: new Date().toISOString(),
-  };
+  // Clean up expired clips
+  const now = new Date().toISOString();
+  await supabase.from("clips").delete().lt("expires_at", now);
 
-  const updated = [newClip, ...clips].slice(0, MAX_HISTORY);
-  data.rooms[id] = updated;
-  writeData(data);
-  return updated;
-}
+  // Get current clips to check if we need to delete old ones
+  const { data: existingClips } = await supabase
+    .from("clips")
+    .select("id")
+    .eq("room_id", id)
+    .order("created_at", { ascending: false })
+    .limit(5);
 
-function deleteClip(roomId, clipId) {
-  const data = readData();
-  const id = sanitizeRoomId(roomId);
-  const clips = data.rooms[id] || [];
-
-  const filtered = clips.filter((clip) => clip.id !== clipId);
-  data.rooms[id] = filtered;
-  writeData(data);
-  return filtered;
-}
-
-function broadcast(roomId, clips) {
-  const message = JSON.stringify({ type: "update", roomId, clips });
-  wss.clients.forEach((client) => {
-    if (client.readyState === 1 && client.roomId === roomId) {
-      client.send(message);
+  // If we have 5 or more clips, delete the oldest ones
+  if (existingClips && existingClips.length >= 5) {
+    const idsToDelete = existingClips.slice(4).map((clip) => clip.id);
+    if (idsToDelete.length > 0) {
+      await supabase.from("clips").delete().in("id", idsToDelete);
     }
-  });
-}
-
-wss.on("connection", (ws, req) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
-  ws.roomId = sanitizeRoomId(url.searchParams.get("room"));
-
-  ws.send(
-    JSON.stringify({
-      type: "init",
-      roomId: ws.roomId,
-      clips: getRoomClips(ws.roomId),
-    })
-  );
-
-  ws.on("message", (raw) => {
-    try {
-      const msg = JSON.parse(raw);
-      if (msg.type === "paste" && msg.content?.trim()) {
-        const clips = addClip(ws.roomId, msg.content.trim());
-        broadcast(ws.roomId, clips);
-      } else if (msg.type === "delete" && msg.clipId?.trim()) {
-        const clips = deleteClip(ws.roomId, msg.clipId.trim());
-        broadcast(ws.roomId, clips);
-      }
-    } catch {
-      /* ignore malformed messages */
-    }
-  });
-});
-
-app.get("/api/rooms/:roomId/clips", (req, res) => {
-  const roomId = sanitizeRoomId(req.params.roomId);
-  res.json({ roomId, clips: getRoomClips(roomId) });
-});
-
-app.post("/api/rooms/:roomId/clips", (req, res) => {
-  const roomId = sanitizeRoomId(req.params.roomId);
-  const content = req.body?.content;
-
-  if (!content || !String(content).trim()) {
-    return res.status(400).json({ error: "Content is required" });
   }
 
-  const clips = addClip(roomId, content.trim());
-  broadcast(roomId, clips);
-  res.json({ roomId, clips });
+  // Calculate expiration time (10 minutes from now)
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+  // Add new clip
+  const { data, error } = await supabase
+    .from("clips")
+    .insert([
+      {
+        room_id: id,
+        content: content.trim().slice(0, 50000),
+        created_at: new Date().toISOString(),
+        expires_at: expiresAt,
+      },
+    ])
+    .select()
+    .single();
+
+  if (error) throw error;
+
+  // Get updated clips list
+  const { data: updatedClips } = await supabase
+    .from("clips")
+    .select("*")
+    .eq("room_id", id)
+    .order("created_at", { ascending: false })
+    .limit(5);
+
+  return updatedClips.map((clip) => ({
+    id: clip.id,
+    content: clip.content,
+    createdAt: clip.created_at,
+    expiresAt: clip.expires_at,
+  }));
+}
+
+async function deleteClip(roomId, clipId) {
+  const id = sanitizeRoomId(roomId);
+
+  // Delete the clip
+  const { error } = await supabase
+    .from("clips")
+    .delete()
+    .eq("id", clipId)
+    .eq("room_id", id);
+
+  if (error) throw error;
+
+  // Get updated clips list
+  const { data: updatedClips } = await supabase
+    .from("clips")
+    .select("*")
+    .eq("room_id", id)
+    .order("created_at", { ascending: false })
+    .limit(5);
+
+  return updatedClips
+    ? updatedClips.map((clip) => ({
+        id: clip.id,
+        content: clip.content,
+        createdAt: clip.created_at,
+        expiresAt: clip.expires_at,
+      }))
+    : [];
+}
+
+app.get("/api/rooms/:roomId/clips", async (req, res) => {
+  try {
+    const roomId = sanitizeRoomId(req.params.roomId);
+    const clips = await getRoomClips(roomId);
+    res.json({ roomId, clips });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
-app.delete("/api/rooms/:roomId/clips/:clipId", (req, res) => {
-  const roomId = sanitizeRoomId(req.params.roomId);
-  const clipId = req.params.clipId;
+app.post("/api/rooms/:roomId/clips", async (req, res) => {
+  try {
+    const roomId = sanitizeRoomId(req.params.roomId);
+    const content = req.body?.content;
 
-  if (!clipId || !String(clipId).trim()) {
-    return res.status(400).json({ error: "Clip ID is required" });
+    if (!content || !String(content).trim()) {
+      return res.status(400).json({ error: "Content is required" });
+    }
+
+    const clips = await addClip(roomId, content.trim());
+    res.json({ roomId, clips });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
   }
+});
 
-  const clips = deleteClip(roomId, clipId.trim());
-  broadcast(roomId, clips);
-  res.json({ roomId, clips });
+app.delete("/api/rooms/:roomId/clips/:clipId", async (req, res) => {
+  try {
+    const roomId = sanitizeRoomId(req.params.roomId);
+    const clipId = req.params.clipId;
+
+    if (!clipId || !String(clipId).trim()) {
+      return res.status(400).json({ error: "Clip ID is required" });
+    }
+
+    const clips = await deleteClip(roomId, clipId.trim());
+    res.json({ roomId, clips });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
   app.get("*", (req, res, next) => {
-    if (req.path.startsWith("/api") || req.path.startsWith("/ws")) {
+    if (req.path.startsWith("/api")) {
       return next();
     }
     res.sendFile(path.join(DIST_DIR, "index.html"));

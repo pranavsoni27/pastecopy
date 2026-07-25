@@ -288,7 +288,7 @@ function startPolling(room) {
     } catch (e) {
       console.error("Polling error:", e);
     }
-  }, 2000); // Poll every 2 seconds
+  }, 3000); // Poll every 3 seconds
 }
 
 function stopPolling() {
@@ -300,7 +300,7 @@ function stopPolling() {
 
 function connect(room) {
   stopPolling();
-  setStatus("connected", "Polling sync");
+  setStatus("connected", "Connected");
   startPolling(room);
 }
 
