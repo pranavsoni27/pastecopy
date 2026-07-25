@@ -7,7 +7,7 @@ exports.handler = async (event) => {
   const supabase = createClient(supabaseUrl, supabaseKey);
 
   try {
-    const { roomId } = event.pathParameters;
+    const roomId = event.pathParameters.roomId;
     const sanitizedRoomId = roomId.replace(/[^a-zA-Z0-9-_]/g, '').slice(0, 32) || 'default';
 
     // First, clean up expired clips
