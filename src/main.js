@@ -21,6 +21,7 @@ let deleteTriggerButton = null;
 let pollTimer = null;
 let currentRoom = getRoomFromUrl();
 let lastKnownClips = [];
+let timerIntervals = new Map(); // Store timer intervals for each clip
 
 function getRoomFromUrl() {
   const params = new URLSearchParams(window.location.search);
@@ -57,6 +58,10 @@ function formatTime(iso) {
 }
 
 function renderHistory(clips) {
+  // Clear existing timer intervals
+  timerIntervals.forEach((interval) => clearInterval(interval));
+  timerIntervals.clear();
+
   if (!clips.length) {
     historyList.innerHTML =
       '<li class="empty-state">No clipboard history yet — paste something to get started.</li>';
@@ -69,7 +74,10 @@ function renderHistory(clips) {
       <li class="history-item" style="animation-delay: ${index * 40}ms" data-clip-id="${escapeAttr(clip.id)}">
         <div>
           <p class="clip-content">${escapeHtml(clip.content)}</p>
-          <div class="clip-meta">${formatTime(clip.createdAt)}</div>
+          <div class="clip-meta">
+            <span>${formatTime(clip.createdAt)}</span>
+            <span class="timer" data-expires-at="${clip.expiresAt}" data-clip-id="${escapeAttr(clip.id)}">Loading...</span>
+          </div>
         </div>
         <div class="history-actions">
           <button type="button" class="btn btn-ghost copy-btn" data-content="${escapeAttr(clip.content)}">
@@ -94,6 +102,13 @@ function renderHistory(clips) {
   historyList.querySelectorAll(".delete-btn").forEach((btn) => {
     btn.addEventListener("click", () => openDeleteModal(btn.dataset.clipId, btn.dataset.clipContent));
   });
+
+  // Start countdown timers for each clip
+  historyList.querySelectorAll(".timer").forEach((timerEl) => {
+    const expiresAt = timerEl.dataset.expiresAt;
+    const clipId = timerEl.dataset.clipId;
+    startCountdown(timerEl, expiresAt, clipId);
+  });
 }
 
 function escapeHtml(text) {
@@ -106,6 +121,30 @@ function escapeHtml(text) {
 
 function escapeAttr(text) {
   return escapeHtml(text).replace(/'/g, "&#39;");
+}
+
+function startCountdown(timerEl, expiresAt, clipId) {
+  const updateTimer = () => {
+    const now = new Date();
+    const expires = new Date(expiresAt);
+    const remaining = expires - now;
+
+    if (remaining <= 0) {
+      timerEl.textContent = "Expired";
+      timerEl.classList.add("expired");
+      clearInterval(timerIntervals.get(clipId));
+      timerIntervals.delete(clipId);
+      return;
+    }
+
+    const minutes = Math.floor(remaining / 60000);
+    const seconds = Math.floor((remaining % 60000) / 1000);
+    timerEl.textContent = `• Expires in ${minutes}:${seconds.toString().padStart(2, '0')}`;
+  };
+
+  updateTimer(); // Initial update
+  const interval = setInterval(updateTimer, 1000);
+  timerIntervals.set(clipId, interval);
 }
 
 function openDeleteModal(clipId, clipContent) {

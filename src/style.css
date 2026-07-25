@@ -330,6 +330,19 @@ textarea {
   margin-top: 0.45rem;
   font-size: 0.78rem;
   color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.timer {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.timer.expired {
+  color: var(--danger);
 }
 
 .copy-btn {

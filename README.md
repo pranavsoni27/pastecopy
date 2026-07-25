@@ -31,17 +31,19 @@ npm run dev
 Run this SQL in your Supabase SQL Editor:
 
 ```sql
--- Create clips table
+-- Create clips table with expiration
 CREATE TABLE clips (
   id TEXT PRIMARY KEY,
   room_id TEXT NOT NULL,
   content TEXT NOT NULL,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  expires_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
 
 -- Create index for faster queries
 CREATE INDEX idx_clips_room_id ON clips(room_id);
 CREATE INDEX idx_clips_created_at ON clips(created_at DESC);
+CREATE INDEX idx_clips_expires_at ON clips(expires_at);
 
 -- Enable Row Level Security (optional, for public access)
 ALTER TABLE clips ENABLE ROW LEVEL SECURITY;

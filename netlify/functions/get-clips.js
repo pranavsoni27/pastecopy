@@ -1,18 +1,21 @@
 const { createClient } = require('@supabase/supabase-js');
 
+const supabaseUrl = 'https://hwpmiqmldjqjidjxivsa.supabase.co';
+const supabaseKey = 'sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_';
+
 exports.handler = async (event) => {
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_ANON_KEY;
-
-  if (!supabaseUrl || !supabaseKey) {
-    return { statusCode: 500, body: JSON.stringify({ error: 'Database configuration missing' }) };
-  }
-
   const supabase = createClient(supabaseUrl, supabaseKey);
 
   try {
     const { roomId } = event.pathParameters;
     const sanitizedRoomId = roomId.replace(/[^a-zA-Z0-9-_]/g, '').slice(0, 32) || 'default';
+
+    // First, clean up expired clips
+    const now = new Date().toISOString();
+    await supabase
+      .from('clips')
+      .delete()
+      .lt('expires_at', now);
 
     const { data, error } = await supabase
       .from('clips')
@@ -26,7 +29,8 @@ exports.handler = async (event) => {
     const clips = data.map(clip => ({
       id: clip.id,
       content: clip.content,
-      createdAt: clip.created_at
+      createdAt: clip.created_at,
+      expiresAt: clip.expires_at
     }));
 
     return {
