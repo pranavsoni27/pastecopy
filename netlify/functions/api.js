@@ -15,9 +15,14 @@ function sanitizeRoomId(roomId) {
 async function getRoomClips(roomId) {
   const id = sanitizeRoomId(roomId);
 
-  // Clean up expired clips
-  const now = new Date().toISOString();
-  await supabase.from('clips').delete().lt('expires_at', now);
+  try {
+    // Try to clean up expired clips (may fail if column doesn't exist)
+    const now = new Date().toISOString();
+    await supabase.from('clips').delete().lt('expires_at', now);
+  } catch (e) {
+    // Ignore cleanup errors (column might not exist yet)
+    console.log('Cleanup skipped:', e.message);
+  }
 
   const { data, error } = await supabase
     .from('clips')
@@ -32,16 +37,20 @@ async function getRoomClips(roomId) {
     id: clip.id,
     content: clip.content,
     createdAt: clip.created_at,
-    expiresAt: clip.expires_at
+    expiresAt: clip.expires_at || null
   }));
 }
 
 async function addClip(roomId, content) {
   const id = sanitizeRoomId(roomId);
 
-  // Clean up expired clips
-  const now = new Date().toISOString();
-  await supabase.from('clips').delete().lt('expires_at', now);
+  try {
+    // Try to clean up expired clips
+    const now = new Date().toISOString();
+    await supabase.from('clips').delete().lt('expires_at', now);
+  } catch (e) {
+    console.log('Cleanup skipped:', e.message);
+  }
 
   // Get current clips to check if we need to delete old ones
   const { data: existingClips } = await supabase
@@ -90,7 +99,7 @@ async function addClip(roomId, content) {
     id: clip.id,
     content: clip.content,
     createdAt: clip.created_at,
-    expiresAt: clip.expires_at
+    expiresAt: clip.expires_at || null
   }));
 }
 
@@ -118,7 +127,7 @@ async function deleteClip(roomId, clipId) {
     id: clip.id,
     content: clip.content,
     createdAt: clip.created_at,
-    expiresAt: clip.expires_at
+    expiresAt: clip.expires_at || null
   })) : [];
 }
 
@@ -129,7 +138,7 @@ exports.handler = async (event) => {
   try {
     // Parse path: /api/rooms/:roomId/clips or /api/rooms/:roomId/clips/:clipId
     const pathParts = path.split('/').filter(p => p);
-    
+
     if (pathParts[0] !== 'api' || pathParts[1] !== 'rooms' || pathParts[3] !== 'clips') {
       return { statusCode: 404, body: JSON.stringify({ error: 'Not found' }) };
     }
@@ -177,6 +186,7 @@ exports.handler = async (event) => {
 
     return { statusCode: 405, body: JSON.stringify({ error: 'Method not allowed' }) };
   } catch (error) {
-    return { statusCode: 500, body: JSON.stringify({ error: error.message }) };
+    console.error('API Error:', error);
+    return { statusCode: 500, body: JSON.stringify({ error: error.message, details: error.stack }) };
   }
 };
