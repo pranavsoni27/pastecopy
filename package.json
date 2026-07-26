@@ -11,6 +11,7 @@
     "netlify": "netlify dev"
   },
   "dependencies": {
+    "@supabase/server": "^0.0.4",
     "@supabase/supabase-js": "^2.39.0",
     "express": "^4.21.2",
     "ws": "^8.18.0"

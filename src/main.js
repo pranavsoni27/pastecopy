@@ -268,27 +268,32 @@ async function copyText(text) {
   }
 }
 
-async function fetchHistory(room) {
+// --- FIX: only re-render when the data actually changed ---
+async function fetchHistory(room, { silent = false } = {}) {
   const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/clips`);
   const data = await res.json();
-  renderHistory(data.clips || []);
-  lastKnownClips = data.clips || [];
-  return data.clips || [];
+  const clips = data.clips || [];
+
+  const changed = JSON.stringify(clips) !== JSON.stringify(lastKnownClips);
+
+  if (!silent || changed) {
+    renderHistory(clips);
+  }
+
+  lastKnownClips = clips;
+  return clips;
 }
 
+// --- FIX: poll less often, don't double-render ---
 function startPolling(room) {
   stopPolling();
   pollTimer = setInterval(async () => {
     try {
-      const clips = await fetchHistory(room);
-      // Only re-render if clips changed
-      if (JSON.stringify(clips) !== JSON.stringify(lastKnownClips)) {
-        renderHistory(clips);
-      }
+      await fetchHistory(room, { silent: true });
     } catch (e) {
       console.error("Polling error:", e);
     }
-  }, 3000); // Poll every 3 seconds
+  }, 5000); // Poll every 5 seconds, only re-renders if something changed
 }
 
 function stopPolling() {
@@ -323,6 +328,7 @@ function fallbackSend(content) {
     })
     .then((data) => {
       renderHistory(data.clips || []);
+      lastKnownClips = data.clips || [];
       pasteArea.value = "";
       updateCharCount();
       showToast("Sent to room");
