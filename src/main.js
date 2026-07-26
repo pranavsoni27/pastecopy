@@ -21,7 +21,7 @@ let deleteTriggerButton = null;
 let pollTimer = null;
 let currentRoom = getRoomFromUrl();
 let lastKnownClips = [];
-let timerIntervals = new Map(); // Store timer intervals for each clip
+let timerIntervals = new Map();
 
 function getRoomFromUrl() {
   const params = new URLSearchParams(window.location.search);
@@ -58,7 +58,6 @@ function formatTime(iso) {
 }
 
 function renderHistory(clips) {
-  // Clear existing timer intervals
   timerIntervals.forEach((interval) => clearInterval(interval));
   timerIntervals.clear();
 
@@ -103,7 +102,6 @@ function renderHistory(clips) {
     btn.addEventListener("click", () => openDeleteModal(btn.dataset.clipId, btn.dataset.clipContent));
   });
 
-  // Start countdown timers for each clip
   historyList.querySelectorAll(".timer").forEach((timerEl) => {
     const expiresAt = timerEl.dataset.expiresAt;
     const clipId = timerEl.dataset.clipId;
@@ -142,7 +140,7 @@ function startCountdown(timerEl, expiresAt, clipId) {
     timerEl.textContent = `• Expires in ${minutes}:${seconds.toString().padStart(2, '0')}`;
   };
 
-  updateTimer(); // Initial update
+  updateTimer();
   const interval = setInterval(updateTimer, 1000);
   timerIntervals.set(clipId, interval);
 }
@@ -268,7 +266,6 @@ async function copyText(text) {
   }
 }
 
-// --- FIX: only re-render when the data actually changed ---
 async function fetchHistory(room, { silent = false } = {}) {
   const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/clips`);
   const data = await res.json();
@@ -284,16 +281,19 @@ async function fetchHistory(room, { silent = false } = {}) {
   return clips;
 }
 
-// --- FIX: poll less often, don't double-render ---
+// --- FIX: poll every 15s, and only while the tab is actually visible ---
+const POLL_INTERVAL = 15000;
+
 function startPolling(room) {
   stopPolling();
   pollTimer = setInterval(async () => {
+    if (document.hidden) return; // skip the request entirely if tab isn't visible
     try {
       await fetchHistory(room, { silent: true });
     } catch (e) {
       console.error("Polling error:", e);
     }
-  }, 5000); // Poll every 5 seconds, only re-renders if something changed
+  }, POLL_INTERVAL);
 }
 
 function stopPolling() {
@@ -302,6 +302,16 @@ function stopPolling() {
     pollTimer = null;
   }
 }
+
+// When the user comes back to the tab, do one immediate fetch to catch up,
+// instead of waiting for the next interval tick.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    fetchHistory(currentRoom, { silent: true }).catch((e) =>
+      console.error("Visibility fetch error:", e)
+    );
+  }
+});
 
 function connect(room) {
   stopPolling();
