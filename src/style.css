@@ -326,6 +326,14 @@ textarea {
   overflow: auto;
 }
 
+.clip-image {
+  max-width: 100%;
+  max-height: 200px;
+  border-radius: 8px;
+  display: block;
+  object-fit: contain;
+}
+
 .clip-meta {
   margin-top: 0.45rem;
   font-size: 0.78rem;

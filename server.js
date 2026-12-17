@@ -19,7 +19,7 @@ const supabaseUrl = "https://hwpmiqmldjqjidjxivsa.supabase.co";
 const supabaseKey = "sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_";
 const supabase = createClient(supabaseUrl, supabaseKey);
 
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "10mb" }));
 
 function sanitizeRoomId(roomId) {
   return (
@@ -49,12 +49,13 @@ async function getRoomClips(roomId) {
   return data.map((clip) => ({
     id: clip.id,
     content: clip.content,
+    type: clip.type || 'text',
     createdAt: clip.created_at,
     expiresAt: clip.expires_at,
   }));
 }
 
-async function addClip(roomId, content) {
+async function addClip(roomId, content, type = "text") {
   const id = sanitizeRoomId(roomId);
 
   // Clean up expired clips
@@ -86,7 +87,8 @@ async function addClip(roomId, content) {
     .insert([
       {
         room_id: id,
-        content: content.trim().slice(0, 50000),
+        content: type === "text" ? content.trim() : content,
+        type: type,
         created_at: new Date().toISOString(),
         expires_at: expiresAt,
       },
@@ -107,6 +109,7 @@ async function addClip(roomId, content) {
   return updatedClips.map((clip) => ({
     id: clip.id,
     content: clip.content,
+    type: clip.type || 'text',
     createdAt: clip.created_at,
     expiresAt: clip.expires_at,
   }));
@@ -156,12 +159,13 @@ app.post("/api/rooms/:roomId/clips", async (req, res) => {
   try {
     const roomId = sanitizeRoomId(req.params.roomId);
     const content = req.body?.content;
+    const type = req.body?.type || "text";
 
-    if (!content || !String(content).trim()) {
+    if (!content || (type === "text" && !String(content).trim())) {
       return res.status(400).json({ error: "Content is required" });
     }
 
-    const clips = await addClip(roomId, content.trim());
+    const clips = await addClip(roomId, content, type);
     res.json({ roomId, clips });
   } catch (error) {
     res.status(500).json({ error: error.message });

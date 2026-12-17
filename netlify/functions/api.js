@@ -36,12 +36,13 @@ async function getRoomClips(roomId) {
   return data.map(clip => ({
     id: clip.id,
     content: clip.content,
+    type: clip.type || 'text',
     createdAt: clip.created_at,
     expiresAt: clip.expires_at || null
   }));
 }
 
-async function addClip(roomId, content) {
+async function addClip(roomId, content, type = 'text') {
   const id = sanitizeRoomId(roomId);
 
   try {
@@ -77,7 +78,8 @@ async function addClip(roomId, content) {
     .insert([
       {
         room_id: id,
-        content: content.trim().slice(0, 50000),
+        content: type === 'text' ? content.trim() : content,
+        type: type,
         created_at: new Date().toISOString(),
         expires_at: expiresAt
       }
@@ -98,6 +100,7 @@ async function addClip(roomId, content) {
   return updatedClips.map(clip => ({
     id: clip.id,
     content: clip.content,
+    type: clip.type || 'text',
     createdAt: clip.created_at,
     expiresAt: clip.expires_at || null
   }));
@@ -126,6 +129,7 @@ async function deleteClip(roomId, clipId) {
   return updatedClips ? updatedClips.map(clip => ({
     id: clip.id,
     content: clip.content,
+    type: clip.type || 'text',
     createdAt: clip.created_at,
     expiresAt: clip.expires_at || null
   })) : [];
@@ -158,12 +162,13 @@ exports.handler = async (event) => {
     if (method === 'POST') {
       const body = JSON.parse(event.body);
       const content = body.content;
+      const type = body.type || 'text';
 
-      if (!content || !content.trim()) {
+      if (!content || (type === 'text' && !content.trim())) {
         return { statusCode: 400, body: JSON.stringify({ error: 'Content is required' }) };
       }
 
-      const clips = await addClip(roomId, content.trim());
+      const clips = await addClip(roomId, content, type);
       return {
         statusCode: 200,
         headers: { 'Content-Type': 'application/json' },

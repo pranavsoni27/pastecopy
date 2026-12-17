@@ -72,14 +72,17 @@ function renderHistory(clips) {
       (clip, index) => `
       <li class="history-item" style="animation-delay: ${index * 40}ms" data-clip-id="${escapeAttr(clip.id)}">
         <div>
-          <p class="clip-content">${escapeHtml(clip.content)}</p>
+          ${clip.type === 'image' 
+            ? `<img src="${escapeAttr(clip.content)}" alt="Clipboard image" class="clip-image" />`
+            : `<p class="clip-content">${escapeHtml(clip.content)}</p>`
+          }
           <div class="clip-meta">
             <span>${formatTime(clip.createdAt)}</span>
             <span class="timer" data-expires-at="${clip.expiresAt}" data-clip-id="${escapeAttr(clip.id)}">Loading...</span>
           </div>
         </div>
         <div class="history-actions">
-          <button type="button" class="btn btn-ghost copy-btn" data-content="${escapeAttr(clip.content)}">
+          <button type="button" class="btn btn-ghost copy-btn" data-content="${escapeAttr(clip.content)}" data-type="${clip.type || 'text'}">
             Copy
           </button>
           <button type="button" class="btn btn-ghost delete-btn" data-clip-id="${escapeAttr(clip.id)}" data-clip-content="${escapeAttr(clip.content)}" aria-label="Delete item">
@@ -95,7 +98,7 @@ function renderHistory(clips) {
     .join("");
 
   historyList.querySelectorAll(".copy-btn").forEach((btn) => {
-    btn.addEventListener("click", () => copyText(btn.dataset.content));
+    btn.addEventListener("click", () => copyText(btn.dataset.content, btn.dataset.type));
   });
 
   historyList.querySelectorAll(".delete-btn").forEach((btn) => {
@@ -251,18 +254,34 @@ async function confirmDelete() {
   }
 }
 
-async function copyText(text) {
+async function copyText(text, type = "text") {
   try {
-    await navigator.clipboard.writeText(text);
-    showToast("Copied to clipboard");
-  } catch {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    document.body.removeChild(ta);
-    showToast("Copied to clipboard");
+    if (type === "image") {
+      // For images, we need to fetch the blob and copy it
+      const response = await fetch(text);
+      const blob = await response.blob();
+      await navigator.clipboard.write([
+        new ClipboardItem({ [blob.type]: blob })
+      ]);
+      showToast("Image copied to clipboard");
+    } else {
+      await navigator.clipboard.writeText(text);
+      showToast("Copied to clipboard");
+    }
+  } catch (error) {
+    console.error("Copy error:", error);
+    // Fallback for text
+    if (type === "text") {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      showToast("Copied to clipboard");
+    } else {
+      showToast("Failed to copy image");
+    }
   }
 }
 
@@ -319,18 +338,18 @@ function connect(room) {
   startPolling(room);
 }
 
-function sendContent() {
-  const content = pasteArea.value.trim();
-  if (!content) return;
+function sendContent(content = null, type = "text") {
+  const textContent = content || pasteArea.value.trim();
+  if (!textContent) return;
 
-  fallbackSend(content);
+  fallbackSend(textContent, type);
 }
 
-function fallbackSend(content) {
+function fallbackSend(content, type = "text") {
   fetch(`/api/rooms/${encodeURIComponent(currentRoom)}/clips`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, type }),
   })
     .then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -339,8 +358,10 @@ function fallbackSend(content) {
     .then((data) => {
       renderHistory(data.clips || []);
       lastKnownClips = data.clips || [];
-      pasteArea.value = "";
-      updateCharCount();
+      if (type === "text") {
+        pasteArea.value = "";
+        updateCharCount();
+      }
       showToast("Sent to room");
     })
     .catch((error) => {
@@ -369,6 +390,28 @@ fetchHistory(currentRoom);
 connect(currentRoom);
 
 pasteArea.addEventListener("input", updateCharCount);
+
+// Handle image paste
+pasteArea.addEventListener("paste", async (e) => {
+  const items = e.clipboardData?.items;
+  if (!items) return;
+
+  for (const item of items) {
+    if (item.type.startsWith("image/")) {
+      e.preventDefault();
+      const file = item.getAsFile();
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = (event) => {
+          const base64 = event.target.result;
+          sendContent(base64, "image");
+        };
+        reader.readAsDataURL(file);
+      }
+      break;
+    }
+  }
+});
 
 sendBtn.addEventListener("click", sendContent);
 
