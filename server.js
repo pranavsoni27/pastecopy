@@ -82,17 +82,21 @@ async function addClip(roomId, content, type = "text") {
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
   // Add new clip
+  const insertData = {
+    room_id: id,
+    content: type === "text" ? content.trim() : content,
+    created_at: new Date().toISOString(),
+    expires_at: expiresAt,
+  };
+
+  // Only include type if it's not text (to handle missing column gracefully)
+  if (type !== "text") {
+    insertData.type = type;
+  }
+
   const { data, error } = await supabase
     .from("clips")
-    .insert([
-      {
-        room_id: id,
-        content: type === "text" ? content.trim() : content,
-        type: type,
-        created_at: new Date().toISOString(),
-        expires_at: expiresAt,
-      },
-    ])
+    .insert([insertData])
     .select()
     .single();
 
