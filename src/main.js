@@ -339,6 +339,11 @@ function connect(room) {
 }
 
 function sendContent(content = null, type = "text") {
+  // If content is an event object, ignore it and use pasteArea value
+  if (content && typeof content === 'object' && content.isTrusted) {
+    content = null;
+  }
+  
   const textContent = content || pasteArea.value.trim();
   if (!textContent) return;
 
@@ -413,7 +418,10 @@ pasteArea.addEventListener("paste", async (e) => {
   }
 });
 
-sendBtn.addEventListener("click", sendContent);
+sendBtn.addEventListener("click", (e) => {
+  e.preventDefault();
+  sendContent();
+});
 
 pasteArea.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
