@@ -65,38 +65,57 @@ CREATE POLICY "Public delete access" ON clips FOR DELETE USING (true);
 
 Images are optimized in the browser and stored in the `clips` table; they do not
 require a Storage bucket or anonymous sign-ins. Source images can be up to 20 MB.
-ZIP files use resumable TUS uploads to Supabase Storage and require anonymous
-sign-ins. ZIPs can be up to 5 GB, subject to your Supabase project's plan and storage
-limits. For ZIP sharing, enable anonymous sign-ins under
-**Authentication > Providers > Anonymous Sign-Ins**, then run:
+ZIP files use Cloudflare R2 multipart uploads, so Supabase Storage and anonymous
+sign-ins are not used. The application accepts ZIP files up to 5 GiB and uploads
+them in 64 MiB parts. R2 objects are private; downloads use short-lived signed URLs.
 
-```sql
-INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES (
-  'shared-files',
-  'shared-files',
-  true,
-  5368709120,
-  ARRAY['application/zip', 'application/x-zip-compressed']
-)
-ON CONFLICT (id) DO UPDATE SET
-  public = EXCLUDED.public,
-  file_size_limit = EXCLUDED.file_size_limit,
-  allowed_mime_types = EXCLUDED.allowed_mime_types;
+#### Configure Cloudflare R2
 
-DROP POLICY IF EXISTS "Room members can upload shared files" ON storage.objects;
-CREATE POLICY "Room members can upload shared files"
-  ON storage.objects FOR INSERT TO anon, authenticated
-  WITH CHECK (bucket_id = 'shared-files');
+1. In the Cloudflare dashboard, create an R2 bucket. Keep the bucket private.
+2. Create an R2 API token with Object Read and Object Write access to that bucket.
+3. Configure bucket CORS to allow uploads from the app's origins. Replace the
+   example deployed origin with your Netlify URL:
 
-DROP POLICY IF EXISTS "Room members can delete shared files" ON storage.objects;
-CREATE POLICY "Room members can delete shared files"
-  ON storage.objects FOR DELETE TO anon, authenticated
-  USING (bucket_id = 'shared-files');
+   ```json
+   [
+     {
+       "AllowedOrigins": [
+         "https://your-site.netlify.app",
+         "http://localhost:5173"
+       ],
+       "AllowedMethods": ["PUT"],
+       "AllowedHeaders": ["*"],
+       "ExposeHeaders": ["ETag"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+
+4. Add any custom-domain or preview deployment origins you use to the CORS rule.
+   Then set these server-side environment variables in Netlify under
+   **Site configuration > Environment variables**, then redeploy:
+   - `R2_ACCOUNT_ID`: your Cloudflare account ID
+   - `R2_BUCKET_NAME`: the bucket name you created
+   - `R2_ACCESS_KEY_ID`: the access key ID from the R2 API token
+   - `R2_SECRET_ACCESS_KEY`: the secret access key from the R2 API token
+
+   Never add the R2 keys to `VITE_` variables or browser code.
+
+For local development, set the same variables in PowerShell before starting the
+server:
+
+```powershell
+$env:R2_ACCOUNT_ID = "your-account-id"
+$env:R2_BUCKET_NAME = "your-bucket-name"
+$env:R2_ACCESS_KEY_ID = "your-access-key-id"
+$env:R2_SECRET_ACCESS_KEY = "your-secret-access-key"
+npm run dev
 ```
 
-The bucket is public so anyone with the room link can download shared ZIPs. The 5 GB
-limit is a requested bucket limit; Supabase may enforce a lower limit on your plan.
+In the R2 bucket's lifecycle settings, configure completed objects to expire after
+one day and incomplete multipart uploads to be aborted after one day. The app also
+attempts to delete ZIP objects when their room clips are explicitly deleted or cleaned
+up after expiry; the lifecycle rules cover rooms that are never revisited.
 
 ### Netlify Environment Variables
 
@@ -115,7 +134,7 @@ a service-role key in the frontend):
 3. Set publish directory: `dist`
 4. Deploy!
 
-The app uses HTTP polling for room sync on Netlify. Text and optimized image data are
-stored in the `clips` table; ZIP metadata is stored there and ZIP bytes are stored in
-the `shared-files` bucket. Shared clips expire after 10 minutes. Deleting a ZIP clip
-also attempts to remove its stored object.
+The app uses HTTP polling for room sync on Netlify. Text, optimized image data, and
+ZIP metadata are stored in the `clips` table; ZIP bytes are stored privately in R2.
+Shared clips expire after 10 minutes. The Netlify functions need the four R2
+environment variables above to support ZIP uploads and downloads.

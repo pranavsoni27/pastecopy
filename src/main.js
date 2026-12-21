@@ -1,6 +1,5 @@
 import "./style.css";
 import { createClient } from "@supabase/supabase-js";
-import { Upload } from "tus-js-client";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || "https://hwpmiqmldjqjidjxivsa.supabase.co";
 const SUPABASE_ANON_KEY =
@@ -94,14 +93,15 @@ function parseAsset(content) {
   if (typeof content !== "string" || !content.startsWith("{")) return null;
   try {
     const asset = JSON.parse(content);
+    const objectPath = asset.objectKey || asset.objectPath;
     if (
       asset &&
-      typeof asset.objectPath === "string" &&
-      /^[a-zA-Z0-9_-]{1,32}\/[a-f0-9-]+\.[a-z0-9]{1,10}$/i.test(asset.objectPath) &&
+      typeof objectPath === "string" &&
+      /^[a-zA-Z0-9_-]{1,32}\/[a-f0-9-]+\.[a-z0-9]{1,10}$/i.test(objectPath) &&
       typeof asset.fileName === "string" &&
       Number.isFinite(asset.size)
     ) {
-      return asset;
+      return { ...asset, objectPath };
     }
   } catch {
     return null;
@@ -147,7 +147,9 @@ function renderHistory(clips) {
             : `<p class="clip-content">${escapeHtml(clip.content)}</p>`;
       const actions =
         clip.type === "file" && asset
-          ? `<a class="btn btn-ghost download-btn" href="${escapeAttr(assetUrl(asset.objectPath, asset.fileName))}" download="${escapeAttr(asset.fileName)}">Download</a>`
+          ? asset.provider === "r2"
+            ? `<button type="button" class="btn btn-ghost download-btn" data-clip-id="${escapeAttr(clip.id)}">Download</button>`
+            : `<a class="btn btn-ghost" href="${escapeAttr(assetUrl(asset.objectPath, asset.fileName))}" download="${escapeAttr(asset.fileName)}">Download</a>`
           : `<button type="button" class="btn btn-ghost copy-btn" data-content="${escapeAttr(clip.content)}" data-type="${clip.type || "text"}">Copy</button>`;
 
       return `
@@ -175,6 +177,10 @@ function renderHistory(clips) {
 
   historyList.querySelectorAll(".copy-btn").forEach((btn) => {
     btn.addEventListener("click", () => copyText(btn.dataset.content, btn.dataset.type));
+  });
+
+  historyList.querySelectorAll(".download-btn").forEach((btn) => {
+    btn.addEventListener("click", () => downloadZip(btn.dataset.clipId));
   });
 
   historyList.querySelectorAll(".delete-btn").forEach((btn) => {
@@ -304,7 +310,7 @@ async function confirmDelete() {
     }
 
     const clipToDelete = lastKnownClips.find((clip) => clip.id === pendingDeleteClipId);
-    const asset = clipToDelete ? parseAsset(clipToDelete.content) : null;
+    const legacyAsset = clipToDelete ? parseAsset(clipToDelete.content) : null;
     const res = await fetch(
       `/api/rooms/${encodeURIComponent(currentRoom)}/clips/${encodeURIComponent(pendingDeleteClipId)}`,
       { method: "DELETE" }
@@ -314,13 +320,15 @@ async function confirmDelete() {
     renderHistory(data.clips || []);
     lastKnownClips = data.clips || [];
 
-    let cleanupFailed = false;
-    if (asset) {
+    let cleanupFailed = Boolean(data.cleanupWarning);
+    if (legacyAsset && legacyAsset.provider !== "r2") {
       try {
-        const { error } = await supabase.storage.from(STORAGE_BUCKET).remove([asset.objectPath]);
+        const { error } = await supabase.storage
+          .from(STORAGE_BUCKET)
+          .remove([legacyAsset.objectPath]);
         if (error) throw error;
       } catch (error) {
-        console.error("File cleanup error:", error);
+        console.error("Legacy file cleanup error:", error);
         cleanupFailed = true;
       }
     }
@@ -464,23 +472,6 @@ function fallbackSend(content, type = "text") {
     });
 }
 
-async function getAnonymousAccessToken() {
-  let { data: { session }, error } = await supabase.auth.getSession();
-  if (error) throw error;
-
-  if (!session) {
-    const result = await supabase.auth.signInAnonymously();
-    if (result.error) throw result.error;
-    session = result.data.session;
-  }
-
-  if (!session?.access_token) {
-    throw new Error("Anonymous upload session was not created");
-  }
-
-  return session.access_token;
-}
-
 function updateComposer() {
   const isText = selectedMode === "text";
   textComposer.classList.toggle("hidden", !isText);
@@ -494,7 +485,7 @@ function updateComposer() {
     dropZoneText.textContent = "Drop an image here";
   } else if (selectedMode === "zip") {
     fileInput.accept = ".zip,application/zip,application/x-zip-compressed";
-    fileHelp.textContent = "ZIP files up to 5 GB. Configure shared-files storage and anonymous sign-ins.";
+    fileHelp.textContent = "ZIP files up to 5 GiB. Cloudflare R2 must be configured by the site owner.";
     dropZoneText.textContent = "Drop a ZIP file here";
   }
 
@@ -526,7 +517,7 @@ function isAllowedFile(file, mode) {
   }
 
   if (file.size > MAX_FILE_SIZE) {
-    showToast("File is larger than the 5 GB limit");
+    showToast("File is larger than the 5 GiB limit");
     return false;
   }
 
@@ -629,14 +620,180 @@ async function publishFileToRoom(room, content, type) {
   }
 }
 
+async function downloadZip(clipId) {
+  try {
+    const response = await fetch(
+      `/api/rooms/${encodeURIComponent(currentRoom)}/clips/${encodeURIComponent(clipId)}/download`
+    );
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(data?.error || `Could not download ZIP (HTTP ${response.status})`);
+    }
+    if (!data?.url) throw new Error("Server did not return a ZIP download link");
+    window.location.assign(data.url);
+  } catch (error) {
+    console.error("ZIP download error:", error);
+    showToast(error.message || "Could not download ZIP");
+  }
+}
+
+function uploadPart(url, blob, onProgress) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("PUT", url);
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded);
+    };
+    request.onload = () => {
+      if (request.status < 200 || request.status >= 300) {
+        reject(new Error(`R2 rejected an upload part (HTTP ${request.status})`));
+        return;
+      }
+      const etag = request.getResponseHeader("ETag");
+      if (!etag) {
+        reject(new Error("R2 CORS must expose the ETag response header"));
+        return;
+      }
+      resolve(etag);
+    };
+    request.onerror = () => reject(new Error("Network error while uploading a ZIP part"));
+    request.onabort = () => reject(new Error("ZIP part upload was cancelled"));
+    request.send(blob);
+  });
+}
+
+async function uploadZipToRoom(file, room) {
+  let session = null;
+  try {
+    const initResponse = await fetch(
+      `/api/rooms/${encodeURIComponent(room)}/uploads`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileName: file.name, fileSize: file.size }),
+      }
+    );
+    const initData = await initResponse.json().catch(() => null);
+    if (!initResponse.ok) {
+      throw new Error(initData?.error || `Could not start ZIP upload (HTTP ${initResponse.status})`);
+    }
+    if (!initData?.uploadId || !initData?.objectKey || !initData?.partSize) {
+      throw new Error("Server returned an invalid ZIP upload session");
+    }
+    session = { uploadId: initData.uploadId, objectKey: initData.objectKey };
+
+    const partCount = Math.ceil(file.size / initData.partSize);
+    const partsResponse = await fetch(
+      `/api/rooms/${encodeURIComponent(room)}/uploads/${encodeURIComponent(session.uploadId)}/parts`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          objectKey: session.objectKey,
+          fileSize: file.size,
+          partNumbers: Array.from({ length: partCount }, (_, index) => index + 1),
+        }),
+      }
+    );
+    const partsData = await partsResponse.json().catch(() => null);
+    if (!partsResponse.ok) {
+      throw new Error(partsData?.error || `Could not prepare ZIP upload (HTTP ${partsResponse.status})`);
+    }
+    if (!Array.isArray(partsData?.parts) || partsData.parts.length !== partCount) {
+      throw new Error("Server returned incomplete ZIP upload URLs");
+    }
+
+    const urls = new Map(partsData.parts.map((part) => [part.partNumber, part.url]));
+    for (let partNumber = 1; partNumber <= partCount; partNumber += 1) {
+      if (typeof urls.get(partNumber) !== "string") {
+        throw new Error("Server returned an invalid ZIP upload URL");
+      }
+    }
+    const completedParts = new Array(partCount);
+    const progressByPart = new Array(partCount).fill(0);
+    let nextPartIndex = 0;
+    let workerFailed = false;
+    const updateProgress = (partIndex, loaded) => {
+      progressByPart[partIndex] = loaded;
+      const uploaded = progressByPart.reduce((total, current) => total + current, 0);
+      const percent = Math.floor((uploaded / file.size) * 100);
+      progressBar.style.width = `${percent}%`;
+      progressText.textContent = `Uploading ${percent}%`;
+    };
+    const uploadWorker = async () => {
+      while (!workerFailed && nextPartIndex < partCount) {
+        const partIndex = nextPartIndex;
+        nextPartIndex += 1;
+        const start = partIndex * initData.partSize;
+        const end = Math.min(start + initData.partSize, file.size);
+        try {
+          const etag = await uploadPart(
+            urls.get(partIndex + 1),
+            file.slice(start, end),
+            (loaded) => updateProgress(partIndex, loaded)
+          );
+          completedParts[partIndex] = { partNumber: partIndex + 1, etag };
+          updateProgress(partIndex, end - start);
+        } catch (error) {
+          workerFailed = true;
+          throw error;
+        }
+      }
+    };
+
+    const workerResults = await Promise.allSettled(
+      Array.from({ length: Math.min(3, partCount) }, () => uploadWorker())
+    );
+    const failedWorker = workerResults.find((result) => result.status === "rejected");
+    if (failedWorker) throw failedWorker.reason;
+
+    const completeResponse = await fetch(
+      `/api/rooms/${encodeURIComponent(room)}/uploads/${encodeURIComponent(session.uploadId)}/complete`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          objectKey: session.objectKey,
+          fileName: file.name,
+          fileSize: file.size,
+          parts: completedParts,
+        }),
+      }
+    );
+    const completeData = await completeResponse.json().catch(() => null);
+    if (!completeResponse.ok) {
+      throw new Error(completeData?.error || `Could not finish ZIP upload (HTTP ${completeResponse.status})`);
+    }
+    if (!completeData?.clips) throw new Error("Server returned an invalid ZIP share response");
+    if (currentRoom === room) {
+      renderHistory(completeData.clips);
+      lastKnownClips = completeData.clips;
+    }
+  } catch (error) {
+    if (session) {
+      try {
+        await fetch(
+          `/api/rooms/${encodeURIComponent(room)}/uploads/${encodeURIComponent(session.uploadId)}/abort`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ objectKey: session.objectKey }),
+          }
+        );
+      } catch (abortError) {
+        console.warn("Could not abort the incomplete ZIP upload:", abortError);
+      }
+    }
+    throw error;
+  }
+}
+
 async function sendFile(file, type) {
   if (!file || isUploading) return;
   if (!isAllowedFile(file, type)) return;
   isUploading = true;
   const room = currentRoom;
   const storageType = type === "zip" ? "file" : "image";
-  let fileExtension = type === "zip" ? "zip" : file.name.split(".").pop().toLowerCase();
-  if (!/^[a-z0-9]{1,10}$/.test(fileExtension)) fileExtension = type === "zip" ? "zip" : "img";
   if (
     !pendingUpload ||
     pendingUpload.file !== file ||
@@ -647,19 +804,10 @@ async function sendFile(file, type) {
       file,
       mode: type,
       room,
-      objectPath: type === "zip" ? `${room}/${crypto.randomUUID()}.${fileExtension}` : null,
       uploaded: false,
     };
   }
   const uploadState = pendingUpload;
-  const objectPath = pendingUpload.objectPath;
-  const fileMetadata = {
-    objectPath,
-    fileName: file.name,
-    size: file.size,
-    contentType: file.type || (type === "zip" ? "application/zip" : "application/octet-stream"),
-  };
-  const projectId = new URL(SUPABASE_URL).hostname.split(".")[0];
 
   sendBtn.disabled = true;
   selectFileBtn.disabled = true;
@@ -668,59 +816,19 @@ async function sendFile(file, type) {
   });
   uploadProgress.classList.remove("hidden");
   progressBar.style.width = "0%";
-  progressText.textContent = type === "image" ? "Uploading image…" : "Preparing upload…";
+  progressText.textContent = type === "image" ? "Uploading image…" : "Preparing ZIP upload…";
   uploadProgress.classList.toggle("indeterminate", type === "image");
 
   try {
-    if (uploadState.uploaded) {
-      const content =
-        type === "image" ? uploadState.content : JSON.stringify(fileMetadata);
-      await publishFileToRoom(room, content, storageType);
+    if (type === "image" && uploadState.uploaded) {
+      await publishFileToRoom(room, uploadState.content, storageType);
     } else if (type === "image") {
       uploadState.content = await imageFileToDataUrl(file);
       uploadState.uploaded = true;
       progressBar.style.width = "100%";
       await publishFileToRoom(room, uploadState.content, storageType);
     } else {
-      const accessToken = await getAnonymousAccessToken();
-      await new Promise((resolve, reject) => {
-        const upload = new Upload(file, {
-          endpoint: `https://${projectId}.storage.supabase.co/storage/v1/upload/resumable`,
-          retryDelays: [0, 3000, 5000, 10000, 20000],
-          headers: {
-            authorization: `Bearer ${accessToken}`,
-            apikey: SUPABASE_ANON_KEY,
-            "x-upsert": "false",
-          },
-          uploadDataDuringCreation: true,
-          removeFingerprintOnSuccess: true,
-          metadata: {
-            bucketName: STORAGE_BUCKET,
-            objectName: objectPath,
-            contentType: fileMetadata.contentType,
-            cacheControl: "600",
-          },
-          chunkSize: 6 * 1024 * 1024,
-          onError: reject,
-          onProgress: (uploaded, total) => {
-            const percent = Math.floor((uploaded / total) * 100);
-            progressBar.style.width = `${percent}%`;
-            progressText.textContent = `Uploading ${percent}%`;
-          },
-          onSuccess: () => {
-            uploadState.uploaded = true;
-            resolve();
-          },
-        });
-
-        upload.findPreviousUploads()
-          .then((previousUploads) => {
-            if (previousUploads.length) upload.resumeFromPreviousUpload(previousUploads[0]);
-            upload.start();
-          })
-          .catch(reject);
-      });
-      await publishFileToRoom(room, JSON.stringify(fileMetadata), storageType);
+      await uploadZipToRoom(file, room);
     }
 
     showToast("File shared with the room");
