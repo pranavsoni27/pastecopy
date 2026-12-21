@@ -9,6 +9,10 @@ const STORAGE_BUCKET = "shared-files";
 const MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024;
 const MAX_IMAGE_SIZE = 20 * 1024 * 1024;
 const MAX_IMAGE_DATA_URL_SIZE = 700 * 1024;
+const IMAGE_EXTENSIONS = new Set([
+  "avif", "bmp", "gif", "heic", "heif", "ico", "jfif", "jpe", "jpeg",
+  "jpg", "jxl", "png", "psd", "svg", "tif", "tiff", "webp",
+]);
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const roomInput = document.getElementById("roomInput");
@@ -485,7 +489,7 @@ function updateComposer() {
   sendBtn.disabled = isUploading || (!isText && !selectedUploadFile);
 
   if (selectedMode === "image") {
-    fileInput.accept = "image/*";
+    fileInput.accept = "image/*,.avif,.bmp,.heic,.heif,.ico,.jfif,.jpe,.jxl,.psd,.svg,.tif,.tiff";
     fileHelp.textContent = "Choose or drop an image up to 20 MB. Images are optimized before sharing.";
     dropZoneText.textContent = "Drop an image here";
   } else if (selectedMode === "zip") {
@@ -526,7 +530,12 @@ function isAllowedFile(file, mode) {
     return false;
   }
 
-  if (mode === "image" && !file.type.startsWith("image/")) {
+  const extension = file.name.split(".").pop().toLowerCase();
+  if (
+    mode === "image" &&
+    !file.type.toLowerCase().startsWith("image/") &&
+    !IMAGE_EXTENSIONS.has(extension)
+  ) {
     showToast("Choose an image file");
     return false;
   }
@@ -539,12 +548,41 @@ function isAllowedFile(file, mode) {
   return true;
 }
 
+function readImageAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Could not read this image file"));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function imageFileToDataUrl(file) {
-  const bitmap = await createImageBitmap(file);
+  let bitmap = null;
+  let image = null;
+  let objectUrl = null;
   try {
-    let scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
-    let width = Math.max(1, Math.round(bitmap.width * scale));
-    let height = Math.max(1, Math.round(bitmap.height * scale));
+    try {
+      bitmap = await createImageBitmap(file);
+    } catch {
+      objectUrl = URL.createObjectURL(file);
+      image = new Image();
+      image.src = objectUrl;
+      try {
+        await image.decode();
+      } catch {
+        const dataUrl = await readImageAsDataUrl(file);
+        if (dataUrl.length <= MAX_IMAGE_DATA_URL_SIZE) return dataUrl;
+        throw new Error("This image format cannot be optimized by this browser");
+      }
+    }
+
+    const source = bitmap || image;
+    const sourceWidth = bitmap ? bitmap.width : image.naturalWidth;
+    const sourceHeight = bitmap ? bitmap.height : image.naturalHeight;
+    let scale = Math.min(1, 2048 / Math.max(sourceWidth, sourceHeight));
+    let width = Math.max(1, Math.round(sourceWidth * scale));
+    let height = Math.max(1, Math.round(sourceHeight * scale));
     let quality = 0.86;
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d");
@@ -554,7 +592,7 @@ async function imageFileToDataUrl(file) {
       canvas.width = width;
       canvas.height = height;
       context.clearRect(0, 0, width, height);
-      context.drawImage(bitmap, 0, 0, width, height);
+      context.drawImage(source, 0, 0, width, height);
       const dataUrl = canvas.toDataURL("image/webp", quality);
       if (dataUrl.length <= MAX_IMAGE_DATA_URL_SIZE) return dataUrl;
 
@@ -569,7 +607,8 @@ async function imageFileToDataUrl(file) {
 
     throw new Error("Image could not be reduced enough to share");
   } finally {
-    bitmap.close();
+    bitmap?.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
 }
 
@@ -579,8 +618,11 @@ async function publishFileToRoom(room, content, type) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content, type }),
   });
-  if (!response.ok) throw new Error(`Could not share file (HTTP ${response.status})`);
-  const data = await response.json();
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(data?.error || `Could not share file (HTTP ${response.status})`);
+  }
+  if (!data) throw new Error("Server returned an invalid response while sharing the image");
   if (currentRoom === room) {
     renderHistory(data.clips || []);
     lastKnownClips = data.clips || [];

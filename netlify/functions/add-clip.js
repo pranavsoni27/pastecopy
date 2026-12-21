@@ -4,6 +4,17 @@ const { randomUUID } = require('crypto');
 const supabaseUrl = process.env.SUPABASE_URL || 'https://hwpmiqmldjqjidjxivsa.supabase.co';
 const supabaseKey = process.env.SUPABASE_ANON_KEY || 'sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_';
 
+function getClipType(clip) {
+  return clip.type || (String(clip.content).startsWith('data:image/') ? 'image' : 'text');
+}
+
+function isMissingTypeColumn(error) {
+  return error &&
+    (error.code === '42703' ||
+      error.code === 'PGRST204' ||
+      /(?:column|schema cache).{0,80}\btype\b/i.test(error.message || ''));
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') {
     return { statusCode: 405, body: JSON.stringify({ error: 'Method not allowed' }) };
@@ -54,21 +65,32 @@ exports.handler = async (event) => {
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
     // Add new clip
-    const { data, error } = await supabase
+    const insertData = {
+      id: randomUUID(),
+      room_id: sanitizedRoomId,
+      content: type === 'text' ? String(content).trim().slice(0, 50000) : content,
+      type,
+      created_at: new Date().toISOString(),
+      expires_at: expiresAt
+    };
+
+    let insertResult = await supabase
       .from('clips')
-      .insert([
-        {
-          id: randomUUID(),
-          room_id: sanitizedRoomId,
-          content: type === 'text' ? String(content).trim().slice(0, 50000) : content,
-          type,
-          created_at: new Date().toISOString(),
-          expires_at: expiresAt
-        }
-      ])
+      .insert([insertData])
       .select()
       .single();
 
+    if (insertResult.error && type !== 'text' && isMissingTypeColumn(insertResult.error)) {
+      const legacyInsertData = { ...insertData };
+      delete legacyInsertData.type;
+      insertResult = await supabase
+        .from('clips')
+        .insert([legacyInsertData])
+        .select()
+        .single();
+    }
+
+    const { error } = insertResult;
     if (error) throw error;
 
     // Get updated clips list
@@ -82,7 +104,7 @@ exports.handler = async (event) => {
     const clips = updatedClips.map(clip => ({
       id: clip.id,
       content: clip.content,
-      type: clip.type || 'text',
+      type: getClipType(clip),
       createdAt: clip.created_at,
       expiresAt: clip.expires_at
     }));

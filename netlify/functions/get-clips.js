@@ -3,6 +3,10 @@ const { createClient } = require('@supabase/supabase-js');
 const supabaseUrl = process.env.SUPABASE_URL || 'https://hwpmiqmldjqjidjxivsa.supabase.co';
 const supabaseKey = process.env.SUPABASE_ANON_KEY || 'sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_';
 
+function getClipType(clip) {
+  return clip.type || (String(clip.content).startsWith('data:image/') ? 'image' : 'text');
+}
+
 exports.handler = async (event) => {
   const supabase = createClient(supabaseUrl, supabaseKey);
 
@@ -29,7 +33,7 @@ exports.handler = async (event) => {
     const clips = data.map(clip => ({
       id: clip.id,
       content: clip.content,
-      type: clip.type || 'text',
+      type: getClipType(clip),
       createdAt: clip.created_at,
       expiresAt: clip.expires_at
     }));

@@ -32,6 +32,19 @@ function sanitizeRoomId(roomId) {
   );
 }
 
+function getClipType(clip) {
+  return clip.type || (String(clip.content).startsWith("data:image/") ? "image" : "text");
+}
+
+function isMissingTypeColumn(error) {
+  return (
+    error &&
+    (error.code === "42703" ||
+      error.code === "PGRST204" ||
+      /(?:column|schema cache).{0,80}\btype\b/i.test(error.message || ""))
+  );
+}
+
 async function getRoomClips(roomId) {
   const id = sanitizeRoomId(roomId);
 
@@ -51,7 +64,7 @@ async function getRoomClips(roomId) {
   return data.map((clip) => ({
     id: clip.id,
     content: clip.content,
-    type: clip.type || 'text',
+    type: getClipType(clip),
     createdAt: clip.created_at,
     expiresAt: clip.expires_at,
   }));
@@ -97,12 +110,23 @@ async function addClip(roomId, content, type = "text") {
     insertData.type = type;
   }
 
-  const { data, error } = await supabase
+  let insertResult = await supabase
     .from("clips")
     .insert([insertData])
     .select()
     .single();
 
+  if (insertResult.error && type !== "text" && isMissingTypeColumn(insertResult.error)) {
+    const legacyInsertData = { ...insertData };
+    delete legacyInsertData.type;
+    insertResult = await supabase
+      .from("clips")
+      .insert([legacyInsertData])
+      .select()
+      .single();
+  }
+
+  const { error } = insertResult;
   if (error) throw error;
 
   // Get updated clips list
@@ -116,7 +140,7 @@ async function addClip(roomId, content, type = "text") {
   return updatedClips.map((clip) => ({
     id: clip.id,
     content: clip.content,
-    type: clip.type || 'text',
+    type: getClipType(clip),
     createdAt: clip.created_at,
     expiresAt: clip.expires_at,
   }));
@@ -146,7 +170,7 @@ async function deleteClip(roomId, clipId) {
     ? updatedClips.map((clip) => ({
         id: clip.id,
         content: clip.content,
-        type: clip.type || "text",
+        type: getClipType(clip),
         createdAt: clip.created_at,
         expiresAt: clip.expires_at,
       }))
