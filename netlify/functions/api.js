@@ -1,7 +1,8 @@
 const { createClient } = require('@supabase/supabase-js');
+const { randomUUID } = require('crypto');
 
-const supabaseUrl = 'https://hwpmiqmldjqjidjxivsa.supabase.co';
-const supabaseKey = 'sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_';
+const supabaseUrl = process.env.SUPABASE_URL || 'https://hwpmiqmldjqjidjxivsa.supabase.co';
+const supabaseKey = process.env.SUPABASE_ANON_KEY || 'sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_';
 
 const supabase = createClient(supabaseUrl, supabaseKey);
 
@@ -74,6 +75,7 @@ async function addClip(roomId, content, type = 'text') {
 
   // Add new clip
   const insertData = {
+    id: randomUUID(),
     room_id: id,
     content: type === 'text' ? content.trim() : content,
     created_at: new Date().toISOString(),
@@ -167,6 +169,10 @@ exports.handler = async (event) => {
       const body = JSON.parse(event.body);
       const content = body.content;
       const type = body.type || 'text';
+
+      if (!['text', 'image', 'file'].includes(type)) {
+        return { statusCode: 400, body: JSON.stringify({ error: 'Unsupported content type' }) };
+      }
 
       if (!content || (type === 'text' && !content.trim())) {
         return { statusCode: 400, body: JSON.stringify({ error: 'Content is required' }) };

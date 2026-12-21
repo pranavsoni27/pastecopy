@@ -1,4 +1,13 @@
 import "./style.css";
+import { createClient } from "@supabase/supabase-js";
+import { Upload } from "tus-js-client";
+
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || "https://hwpmiqmldjqjidjxivsa.supabase.co";
+const SUPABASE_ANON_KEY =
+  import.meta.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_";
+const STORAGE_BUCKET = "shared-files";
+const MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024;
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const roomInput = document.getElementById("roomInput");
 const pasteArea = document.getElementById("pasteArea");
@@ -14,9 +23,27 @@ const deleteModalPreview = document.getElementById("deleteModalPreview");
 const deleteModalCancel = document.getElementById("deleteModalCancel");
 const deleteModalConfirm = document.getElementById("deleteModalConfirm");
 const deleteModalError = document.getElementById("deleteModalError");
+const textComposer = document.getElementById("textComposer");
+const fileComposer = document.getElementById("fileComposer");
+const fileInput = document.getElementById("fileInput");
+const fileHelp = document.getElementById("fileHelp");
+const dropZone = document.getElementById("dropZone");
+const dropZoneText = document.getElementById("dropZoneText");
+const selectFileBtn = document.getElementById("selectFileBtn");
+const selectedFile = document.getElementById("selectedFile");
+const selectedFileName = document.getElementById("selectedFileName");
+const selectedFileSize = document.getElementById("selectedFileSize");
+const uploadProgress = document.getElementById("uploadProgress");
+const progressBar = document.getElementById("progressBar");
+const progressText = document.getElementById("progressText");
+const charCountLabel = document.getElementById("charCount");
 
 let pendingDeleteClipId = null;
 let deleteTriggerButton = null;
+let selectedMode = "text";
+let selectedUploadFile = null;
+let isUploading = false;
+let pendingUpload = null;
 
 let pollTimer = null;
 let currentRoom = getRoomFromUrl();
@@ -57,6 +84,41 @@ function formatTime(iso) {
   });
 }
 
+function parseAsset(content) {
+  try {
+    const asset = JSON.parse(content);
+    if (
+      asset &&
+      typeof asset.objectPath === "string" &&
+      /^[a-zA-Z0-9_-]{1,32}\/[a-f0-9-]+\.[a-z0-9]{1,10}$/i.test(asset.objectPath) &&
+      typeof asset.fileName === "string" &&
+      Number.isFinite(asset.size)
+    ) {
+      return asset;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function assetUrl(objectPath, downloadName = null) {
+  const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
+  const url = new URL(
+    `/storage/v1/object/public/${STORAGE_BUCKET}/${encodedPath}`,
+    SUPABASE_URL
+  );
+  if (downloadName) url.searchParams.set("download", downloadName);
+  return url.toString();
+}
+
+function formatFileSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 function renderHistory(clips) {
   timerIntervals.forEach((interval) => clearInterval(interval));
   timerIntervals.clear();
@@ -68,23 +130,30 @@ function renderHistory(clips) {
   }
 
   historyList.innerHTML = clips
-    .map(
-      (clip, index) => `
+    .map((clip, index) => {
+      const asset = parseAsset(clip.content);
+      const preview =
+        clip.type === "image"
+          ? `<img src="${escapeAttr(asset ? assetUrl(asset.objectPath) : clip.content)}" alt="Shared image" class="clip-image" />`
+          : clip.type === "file"
+            ? `<div class="file-preview"><span aria-hidden="true">📦</span><div><p class="clip-content">${escapeHtml(asset?.fileName || "Shared ZIP file")}</p><span class="file-size">${asset ? formatFileSize(asset.size) : ""}</span></div></div>`
+            : `<p class="clip-content">${escapeHtml(clip.content)}</p>`;
+      const actions =
+        clip.type === "file" && asset
+          ? `<a class="btn btn-ghost download-btn" href="${escapeAttr(assetUrl(asset.objectPath, asset.fileName))}" download="${escapeAttr(asset.fileName)}">Download</a>`
+          : `<button type="button" class="btn btn-ghost copy-btn" data-content="${escapeAttr(clip.content)}" data-type="${clip.type || "text"}">Copy</button>`;
+
+      return `
       <li class="history-item" style="animation-delay: ${index * 40}ms" data-clip-id="${escapeAttr(clip.id)}">
         <div>
-          ${clip.type === 'image' 
-            ? `<img src="${escapeAttr(clip.content)}" alt="Clipboard image" class="clip-image" />`
-            : `<p class="clip-content">${escapeHtml(clip.content)}</p>`
-          }
+          ${preview}
           <div class="clip-meta">
             <span>${formatTime(clip.createdAt)}</span>
             <span class="timer" data-expires-at="${clip.expiresAt}" data-clip-id="${escapeAttr(clip.id)}">Loading...</span>
           </div>
         </div>
         <div class="history-actions">
-          <button type="button" class="btn btn-ghost copy-btn" data-content="${escapeAttr(clip.content)}" data-type="${clip.type || 'text'}">
-            Copy
-          </button>
+          ${actions}
           <button type="button" class="btn btn-ghost delete-btn" data-clip-id="${escapeAttr(clip.id)}" data-clip-content="${escapeAttr(clip.content)}" aria-label="Delete item">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="3 6 5 6 21 6"></polyline>
@@ -93,8 +162,8 @@ function renderHistory(clips) {
           </button>
         </div>
       </li>
-    `
-    )
+    `;
+    })
     .join("");
 
   historyList.querySelectorAll(".copy-btn").forEach((btn) => {
@@ -227,6 +296,8 @@ async function confirmDelete() {
       itemElement.style.transition = "opacity 0.25s ease, transform 0.25s ease";
     }
 
+    const clipToDelete = lastKnownClips.find((clip) => clip.id === pendingDeleteClipId);
+    const asset = clipToDelete ? parseAsset(clipToDelete.content) : null;
     const res = await fetch(
       `/api/rooms/${encodeURIComponent(currentRoom)}/clips/${encodeURIComponent(pendingDeleteClipId)}`,
       { method: "DELETE" }
@@ -236,8 +307,20 @@ async function confirmDelete() {
     renderHistory(data.clips || []);
     lastKnownClips = data.clips || [];
 
+    let cleanupFailed = false;
+    if (asset) {
+      try {
+        await getAnonymousAccessToken();
+        const { error } = await supabase.storage.from(STORAGE_BUCKET).remove([asset.objectPath]);
+        if (error) throw error;
+      } catch (error) {
+        console.error("File cleanup error:", error);
+        cleanupFailed = true;
+      }
+    }
+
     closeDeleteModal();
-    showToast("Item deleted");
+    showToast(cleanupFailed ? "Item deleted; file cleanup failed" : "Item deleted");
   } catch (error) {
     deleteModalConfirm.disabled = false;
     deleteModalCancel.disabled = false;
@@ -257,8 +340,8 @@ async function confirmDelete() {
 async function copyText(text, type = "text") {
   try {
     if (type === "image") {
-      // For images, we need to fetch the blob and copy it
-      const response = await fetch(text);
+      const asset = parseAsset(text);
+      const response = await fetch(asset ? assetUrl(asset.objectPath) : text);
       const blob = await response.blob();
       await navigator.clipboard.write([
         new ClipboardItem({ [blob.type]: blob })
@@ -375,6 +458,186 @@ function fallbackSend(content, type = "text") {
     });
 }
 
+async function getAnonymousAccessToken() {
+  let { data: { session }, error } = await supabase.auth.getSession();
+  if (error) throw error;
+
+  if (!session) {
+    const result = await supabase.auth.signInAnonymously();
+    if (result.error) throw result.error;
+    session = result.data.session;
+  }
+
+  if (!session?.access_token) {
+    throw new Error("Anonymous upload session was not created");
+  }
+
+  return session.access_token;
+}
+
+function updateComposer() {
+  const isText = selectedMode === "text";
+  textComposer.classList.toggle("hidden", !isText);
+  charCountLabel.classList.toggle("hidden", !isText);
+  fileComposer.classList.toggle("hidden", isText);
+  sendBtn.disabled = isUploading || (!isText && !selectedUploadFile);
+
+  if (selectedMode === "image") {
+    fileInput.accept = "image/*";
+    fileHelp.textContent = "Choose or drop an image to share it with this room.";
+    dropZoneText.textContent = "Drop an image here";
+  } else if (selectedMode === "zip") {
+    fileInput.accept = ".zip,application/zip,application/x-zip-compressed";
+    fileHelp.textContent = "ZIP files up to 5 GB. Large uploads can take time.";
+    dropZoneText.textContent = "Drop a ZIP file here";
+  }
+
+  if (!isText) {
+    selectedUploadFile = null;
+    pendingUpload = null;
+    fileInput.value = "";
+    selectedFile.classList.add("hidden");
+    uploadProgress.classList.add("hidden");
+  }
+}
+
+function setSelectedFile(file) {
+  if (!file || !isAllowedFile(file, selectedMode)) return;
+
+  selectedUploadFile = file;
+  pendingUpload = null;
+  selectedFileName.textContent = file.name;
+  selectedFileSize.textContent = formatFileSize(file.size);
+  selectedFile.classList.remove("hidden");
+  uploadProgress.classList.add("hidden");
+  sendBtn.disabled = false;
+}
+
+function isAllowedFile(file, mode) {
+  if (file.size > MAX_FILE_SIZE) {
+    showToast("File is larger than the 5 GB limit");
+    return false;
+  }
+
+  if (mode === "image" && !file.type.startsWith("image/")) {
+    showToast("Choose an image file");
+    return false;
+  }
+
+  if (mode === "zip" && !file.name.toLowerCase().endsWith(".zip")) {
+    showToast("Choose a .zip file");
+    return false;
+  }
+
+  return true;
+}
+
+async function sendFile(file, type) {
+  if (!file || isUploading) return;
+  if (!isAllowedFile(file, type)) return;
+  isUploading = true;
+  const room = currentRoom;
+  const storageType = type === "zip" ? "file" : "image";
+  let fileExtension = type === "zip" ? "zip" : file.name.split(".").pop().toLowerCase();
+  if (!/^[a-z0-9]{1,10}$/.test(fileExtension)) fileExtension = type === "zip" ? "zip" : "img";
+  if (
+    !pendingUpload ||
+    pendingUpload.file !== file ||
+    pendingUpload.mode !== type ||
+    pendingUpload.room !== room
+  ) {
+    pendingUpload = {
+      file,
+      mode: type,
+      room,
+      objectPath: `${room}/${crypto.randomUUID()}.${fileExtension}`,
+    };
+  }
+  const objectPath = pendingUpload.objectPath;
+  const fileMetadata = {
+    objectPath,
+    fileName: file.name,
+    size: file.size,
+    contentType: file.type || (type === "zip" ? "application/zip" : "application/octet-stream"),
+  };
+  const projectId = new URL(SUPABASE_URL).hostname.split(".")[0];
+
+  sendBtn.disabled = true;
+  selectFileBtn.disabled = true;
+  uploadProgress.classList.remove("hidden");
+  progressBar.style.width = "0%";
+  progressText.textContent = "Preparing upload…";
+
+  try {
+    const accessToken = await getAnonymousAccessToken();
+    await new Promise((resolve, reject) => {
+      const upload = new Upload(file, {
+        endpoint: `https://${projectId}.storage.supabase.co/storage/v1/upload/resumable`,
+        retryDelays: [0, 3000, 5000, 10000, 20000],
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          apikey: SUPABASE_ANON_KEY,
+          "x-upsert": "false",
+        },
+        uploadDataDuringCreation: true,
+        removeFingerprintOnSuccess: true,
+        metadata: {
+          bucketName: STORAGE_BUCKET,
+          objectName: objectPath,
+          contentType: fileMetadata.contentType,
+          cacheControl: "600",
+        },
+        chunkSize: 6 * 1024 * 1024,
+        onError: reject,
+        onProgress: (uploaded, total) => {
+          const percent = Math.floor((uploaded / total) * 100);
+          progressBar.style.width = `${percent}%`;
+          progressText.textContent = `Uploading ${percent}%`;
+        },
+        onSuccess: async () => {
+          try {
+            const response = await fetch(`/api/rooms/${encodeURIComponent(room)}/clips`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ content: JSON.stringify(fileMetadata), type: storageType }),
+            });
+            if (!response.ok) throw new Error(`Could not share file (HTTP ${response.status})`);
+            const data = await response.json();
+            if (currentRoom === room) {
+              renderHistory(data.clips || []);
+              lastKnownClips = data.clips || [];
+            }
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        },
+      });
+
+      upload.findPreviousUploads()
+        .then((previousUploads) => {
+          if (previousUploads.length) upload.resumeFromPreviousUpload(previousUploads[0]);
+          upload.start();
+        })
+        .catch(reject);
+    });
+
+    showToast("File shared with the room");
+    selectedUploadFile = null;
+    pendingUpload = null;
+    fileInput.value = "";
+    selectedFile.classList.add("hidden");
+    uploadProgress.classList.add("hidden");
+  } catch (error) {
+    console.error("File upload error:", error);
+    showToast(error.message || "Upload failed. Check storage setup and try again.");
+  } finally {
+    isUploading = false;
+    sendBtn.disabled = selectedMode !== "text" && !selectedUploadFile;
+    selectFileBtn.disabled = false;
+  }
+}
+
 function updateCharCount() {
   charCount.textContent = `${pasteArea.value.length} chars`;
 }
@@ -398,6 +661,7 @@ pasteArea.addEventListener("input", updateCharCount);
 
 // Handle image paste
 pasteArea.addEventListener("paste", async (e) => {
+  if (selectedMode === "zip") return;
   const items = e.clipboardData?.items;
   if (!items) return;
 
@@ -406,12 +670,7 @@ pasteArea.addEventListener("paste", async (e) => {
       e.preventDefault();
       const file = item.getAsFile();
       if (file) {
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          const base64 = event.target.result;
-          sendContent(base64, "image");
-        };
-        reader.readAsDataURL(file);
+        sendFile(file, "image");
       }
       break;
     }
@@ -420,7 +679,11 @@ pasteArea.addEventListener("paste", async (e) => {
 
 sendBtn.addEventListener("click", (e) => {
   e.preventDefault();
-  sendContent();
+  if (selectedMode === "text") {
+    sendContent();
+  } else if (selectedUploadFile) {
+    sendFile(selectedUploadFile, selectedMode);
+  }
 });
 
 pasteArea.addEventListener("keydown", (e) => {
@@ -449,6 +712,45 @@ roomInput.addEventListener("keydown", (e) => {
   }
 });
 
+document.querySelectorAll('input[name="contentType"]').forEach((input) => {
+  input.addEventListener("change", () => {
+    selectedMode = input.value;
+    document.querySelectorAll(".content-type-option").forEach((option) => {
+      option.classList.toggle("selected", option.contains(input));
+    });
+    updateComposer();
+  });
+});
+
+selectFileBtn.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => setSelectedFile(fileInput.files[0]));
+dropZone.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  dropZone.classList.add("dragging");
+});
+dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragging"));
+dropZone.addEventListener("drop", (event) => {
+  event.preventDefault();
+  dropZone.classList.remove("dragging");
+  setSelectedFile(event.dataTransfer.files[0]);
+});
+dropZone.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    fileInput.click();
+  }
+});
+
+document.addEventListener("paste", (event) => {
+  if (selectedMode !== "image") return;
+  const image = Array.from(event.clipboardData?.items || [])
+    .find((item) => item.type.startsWith("image/"))
+    ?.getAsFile();
+  if (!image) return;
+  event.preventDefault();
+  sendFile(image, "image");
+});
+
 deleteModalCancel.addEventListener("click", closeDeleteModal);
 deleteModalConfirm.addEventListener("click", confirmDelete);
 deleteModalBackdrop.addEventListener("click", (e) => {
@@ -456,3 +758,6 @@ deleteModalBackdrop.addEventListener("click", (e) => {
     closeDeleteModal();
   }
 });
+
+updateComposer();
+document.querySelector('.content-type-option input[value="text"]').dispatchEvent(new Event("change"));

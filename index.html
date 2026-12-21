@@ -21,7 +21,7 @@
           <span class="logo-icon">⎘</span>
           <div>
             <h1>Copy Paste</h1>
-            <p class="subtitle">Sync text across your devices instantly</p>
+            <p class="subtitle">Share text, images, and files across devices</p>
           </div>
         </div>
         <div class="status" id="status">
@@ -48,12 +48,49 @@
       </section>
 
       <section class="paste-card">
-        <label for="pasteArea">Paste here</label>
-        <textarea
-          id="pasteArea"
-          rows="4"
-          placeholder="Paste or type something, then send it to all devices in this room…"
-        ></textarea>
+        <fieldset class="content-type-selector">
+          <legend>What would you like to share?</legend>
+          <label class="content-type-option">
+            <input type="radio" name="contentType" value="text" checked />
+            <span>Text</span>
+          </label>
+          <label class="content-type-option">
+            <input type="radio" name="contentType" value="image" />
+            <span>Image</span>
+          </label>
+          <label class="content-type-option">
+            <input type="radio" name="contentType" value="zip" />
+            <span>ZIP file</span>
+          </label>
+        </fieldset>
+
+        <div id="textComposer">
+          <label for="pasteArea">Paste here</label>
+          <textarea
+            id="pasteArea"
+            rows="4"
+            placeholder="Paste or type something, then send it to all devices in this room…"
+          ></textarea>
+        </div>
+
+        <div id="fileComposer" class="hidden">
+          <p class="file-help" id="fileHelp">Choose an image or drop it here.</p>
+          <input id="fileInput" class="visually-hidden" type="file" />
+          <div class="drop-zone" id="dropZone" tabindex="0" role="group" aria-label="File selection area">
+            <span class="drop-zone-icon" aria-hidden="true">↥</span>
+            <span id="dropZoneText">Drop a file here</span>
+            <button type="button" class="btn btn-ghost" id="selectFileBtn">Choose file</button>
+          </div>
+          <div id="selectedFile" class="selected-file hidden">
+            <span id="selectedFileName"></span>
+            <span id="selectedFileSize"></span>
+          </div>
+          <div id="uploadProgress" class="upload-progress hidden" aria-live="polite">
+            <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+            <span id="progressText">Uploading 0%</span>
+          </div>
+        </div>
+
         <div class="paste-actions">
           <span class="char-count" id="charCount">0 chars</span>
           <button type="button" class="btn btn-primary" id="sendBtn">

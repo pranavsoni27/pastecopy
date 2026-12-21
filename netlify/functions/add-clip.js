@@ -1,7 +1,8 @@
 const { createClient } = require('@supabase/supabase-js');
+const { randomUUID } = require('crypto');
 
-const supabaseUrl = 'https://hwpmiqmldjqjidjxivsa.supabase.co';
-const supabaseKey = 'sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_';
+const supabaseUrl = process.env.SUPABASE_URL || 'https://hwpmiqmldjqjidjxivsa.supabase.co';
+const supabaseKey = process.env.SUPABASE_ANON_KEY || 'sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_';
 
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') {
@@ -14,8 +15,13 @@ exports.handler = async (event) => {
     const { roomId } = event.pathParameters;
     const body = JSON.parse(event.body);
     const content = body.content;
+    const type = body.type || 'text';
 
-    if (!content || !content.trim()) {
+    if (!['text', 'image', 'file'].includes(type)) {
+      return { statusCode: 400, body: JSON.stringify({ error: 'Unsupported content type' }) };
+    }
+
+    if (!content || (type === 'text' && !String(content).trim())) {
       return { statusCode: 400, body: JSON.stringify({ error: 'Content is required' }) };
     }
 
@@ -52,8 +58,10 @@ exports.handler = async (event) => {
       .from('clips')
       .insert([
         {
+          id: randomUUID(),
           room_id: sanitizedRoomId,
-          content: content.trim().slice(0, 50000),
+          content: type === 'text' ? String(content).trim().slice(0, 50000) : content,
+          type,
           created_at: new Date().toISOString(),
           expires_at: expiresAt
         }
@@ -74,6 +82,7 @@ exports.handler = async (event) => {
     const clips = updatedClips.map(clip => ({
       id: clip.id,
       content: clip.content,
+      type: clip.type || 'text',
       createdAt: clip.created_at,
       expiresAt: clip.expires_at
     }));

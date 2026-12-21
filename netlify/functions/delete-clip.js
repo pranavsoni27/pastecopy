@@ -1,7 +1,7 @@
 const { createClient } = require('@supabase/supabase-js');
 
-const supabaseUrl = 'https://hwpmiqmldjqjidjxivsa.supabase.co';
-const supabaseKey = 'sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_';
+const supabaseUrl = process.env.SUPABASE_URL || 'https://hwpmiqmldjqjidjxivsa.supabase.co';
+const supabaseKey = process.env.SUPABASE_ANON_KEY || 'sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_';
 
 exports.handler = async (event) => {
   if (event.httpMethod !== 'DELETE') {
@@ -39,6 +39,7 @@ exports.handler = async (event) => {
     const clips = updatedClips ? updatedClips.map(clip => ({
       id: clip.id,
       content: clip.content,
+      type: clip.type || 'text',
       createdAt: clip.created_at,
       expiresAt: clip.expires_at
     })) : [];

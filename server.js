@@ -2,6 +2,7 @@ import express from "express";
 import http from "http";
 import fs from "fs";
 import path from "path";
+import { randomUUID } from "crypto";
 import { fileURLToPath } from "url";
 import { createClient } from "@supabase/supabase-js";
 
@@ -15,8 +16,9 @@ const MAX_HISTORY = 5;
 const PORT = process.env.PORT || 3000;
 
 // Supabase configuration
-const supabaseUrl = "https://hwpmiqmldjqjidjxivsa.supabase.co";
-const supabaseKey = "sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_";
+const supabaseUrl = process.env.SUPABASE_URL || "https://hwpmiqmldjqjidjxivsa.supabase.co";
+const supabaseKey =
+  process.env.SUPABASE_ANON_KEY || "sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_";
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 app.use(express.json({ limit: "10mb" }));
@@ -83,6 +85,7 @@ async function addClip(roomId, content, type = "text") {
 
   // Add new clip
   const insertData = {
+    id: randomUUID(),
     room_id: id,
     content: type === "text" ? content.trim() : content,
     created_at: new Date().toISOString(),
@@ -143,6 +146,7 @@ async function deleteClip(roomId, clipId) {
     ? updatedClips.map((clip) => ({
         id: clip.id,
         content: clip.content,
+        type: clip.type || "text",
         createdAt: clip.created_at,
         expiresAt: clip.expires_at,
       }))
@@ -164,6 +168,10 @@ app.post("/api/rooms/:roomId/clips", async (req, res) => {
     const roomId = sanitizeRoomId(req.params.roomId);
     const content = req.body?.content;
     const type = req.body?.type || "text";
+
+    if (!["text", "image", "file"].includes(type)) {
+      return res.status(400).json({ error: "Unsupported content type" });
+    }
 
     if (!content || (type === "text" && !String(content).trim())) {
       return res.status(400).json({ error: "Content is required" });
