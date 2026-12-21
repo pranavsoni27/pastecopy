@@ -80,6 +80,10 @@ function isMissingTypeColumn(error) {
   );
 }
 
+function getApiErrorStatus(error) {
+  return error && error.code === "R2_NOT_CONFIGURED" ? 503 : 500;
+}
+
 async function cleanupR2Assets(clips) {
   for (const clip of clips || []) {
     const asset = parseR2Asset(clip.content);
@@ -266,7 +270,7 @@ app.get("/api/rooms/:roomId/clips", async (req, res) => {
     const clips = await getRoomClips(roomId);
     res.json({ roomId, clips });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(getApiErrorStatus(error)).json({ error: error.message });
   }
 });
 
@@ -290,7 +294,7 @@ app.post("/api/rooms/:roomId/uploads", async (req, res) => {
     const uploadId = await createMultipartUpload(objectKey, fileName);
     res.json({ uploadId, objectKey, partSize: PART_SIZE });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(getApiErrorStatus(error)).json({ error: error.message });
   }
 });
 
@@ -324,7 +328,7 @@ app.post("/api/rooms/:roomId/uploads/:uploadId/parts", async (req, res) => {
     }));
     res.json({ parts: await signUploadParts(objectKey, req.params.uploadId, parts) });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(getApiErrorStatus(error)).json({ error: error.message });
   }
 });
 
@@ -385,7 +389,7 @@ app.post("/api/rooms/:roomId/uploads/:uploadId/complete", async (req, res) => {
       throw error;
     }
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(getApiErrorStatus(error)).json({ error: error.message });
   }
 });
 
@@ -404,7 +408,7 @@ app.post("/api/rooms/:roomId/uploads/:uploadId/abort", async (req, res) => {
     await abortMultipartUpload(objectKey, req.params.uploadId);
     res.json({ aborted: true });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(getApiErrorStatus(error)).json({ error: error.message });
   }
 });
 
@@ -434,7 +438,7 @@ app.get("/api/rooms/:roomId/clips/:clipId/download", async (req, res) => {
       fileName: asset.fileName,
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(getApiErrorStatus(error)).json({ error: error.message });
   }
 });
 
@@ -455,7 +459,7 @@ app.post("/api/rooms/:roomId/clips", async (req, res) => {
     const clips = await addClip(roomId, content, type);
     res.json({ roomId, clips });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(getApiErrorStatus(error)).json({ error: error.message });
   }
 });
 

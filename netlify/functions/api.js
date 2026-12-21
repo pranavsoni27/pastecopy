@@ -480,6 +480,10 @@ exports.handler = async (event) => {
     return { statusCode: 405, body: JSON.stringify({ error: 'Method not allowed' }) };
   } catch (error) {
     console.error('API Error:', error);
-    return { statusCode: 500, body: JSON.stringify({ error: error.message, details: error.stack }) };
+    return {
+      statusCode: error.code === 'R2_NOT_CONFIGURED' ? 503 : 500,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ error: error.message })
+    };
   }
 };
