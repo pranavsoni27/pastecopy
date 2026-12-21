@@ -7,7 +7,8 @@ const SUPABASE_ANON_KEY =
   import.meta.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_";
 const STORAGE_BUCKET = "shared-files";
 const MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024;
-const MAX_IMAGE_SIZE = 6 * 1024 * 1024;
+const MAX_IMAGE_SIZE = 20 * 1024 * 1024;
+const MAX_IMAGE_DATA_URL_SIZE = 700 * 1024;
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const roomInput = document.getElementById("roomInput");
@@ -86,6 +87,7 @@ function formatTime(iso) {
 }
 
 function parseAsset(content) {
+  if (typeof content !== "string" || !content.startsWith("{")) return null;
   try {
     const asset = JSON.parse(content);
     if (
@@ -484,11 +486,11 @@ function updateComposer() {
 
   if (selectedMode === "image") {
     fileInput.accept = "image/*";
-    fileHelp.textContent = "Choose or drop an image up to 6 MB to share it with this room.";
+    fileHelp.textContent = "Choose or drop an image up to 20 MB. Images are optimized before sharing.";
     dropZoneText.textContent = "Drop an image here";
   } else if (selectedMode === "zip") {
     fileInput.accept = ".zip,application/zip,application/x-zip-compressed";
-    fileHelp.textContent = "ZIP files up to 5 GB. Anonymous sign-ins must be enabled in Supabase.";
+    fileHelp.textContent = "ZIP files up to 5 GB. Configure shared-files storage and anonymous sign-ins.";
     dropZoneText.textContent = "Drop a ZIP file here";
   }
 
@@ -515,7 +517,7 @@ function setSelectedFile(file) {
 
 function isAllowedFile(file, mode) {
   if (mode === "image" && file.size > MAX_IMAGE_SIZE) {
-    showToast("Image files must be 6 MB or smaller");
+    showToast("Image files must be 20 MB or smaller");
     return false;
   }
 
@@ -537,11 +539,45 @@ function isAllowedFile(file, mode) {
   return true;
 }
 
-async function publishFileToRoom(room, fileMetadata, type) {
+async function imageFileToDataUrl(file) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    let scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
+    let width = Math.max(1, Math.round(bitmap.width * scale));
+    let height = Math.max(1, Math.round(bitmap.height * scale));
+    let quality = 0.86;
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Image processing is unavailable in this browser");
+
+    for (let attempt = 0; attempt < 14; attempt += 1) {
+      canvas.width = width;
+      canvas.height = height;
+      context.clearRect(0, 0, width, height);
+      context.drawImage(bitmap, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL("image/webp", quality);
+      if (dataUrl.length <= MAX_IMAGE_DATA_URL_SIZE) return dataUrl;
+
+      if (quality > 0.56) {
+        quality -= 0.1;
+      } else {
+        width = Math.max(1, Math.floor(width * 0.8));
+        height = Math.max(1, Math.floor(height * 0.8));
+        quality = 0.86;
+      }
+    }
+
+    throw new Error("Image could not be reduced enough to share");
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function publishFileToRoom(room, content, type) {
   const response = await fetch(`/api/rooms/${encodeURIComponent(room)}/clips`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content: JSON.stringify(fileMetadata), type }),
+    body: JSON.stringify({ content, type }),
   });
   if (!response.ok) throw new Error(`Could not share file (HTTP ${response.status})`);
   const data = await response.json();
@@ -569,10 +605,11 @@ async function sendFile(file, type) {
       file,
       mode: type,
       room,
-      objectPath: `${room}/${crypto.randomUUID()}.${fileExtension}`,
+      objectPath: type === "zip" ? `${room}/${crypto.randomUUID()}.${fileExtension}` : null,
       uploaded: false,
     };
   }
+  const uploadState = pendingUpload;
   const objectPath = pendingUpload.objectPath;
   const fileMetadata = {
     objectPath,
@@ -584,24 +621,24 @@ async function sendFile(file, type) {
 
   sendBtn.disabled = true;
   selectFileBtn.disabled = true;
+  document.querySelectorAll('input[name="contentType"]').forEach((input) => {
+    input.disabled = true;
+  });
   uploadProgress.classList.remove("hidden");
   progressBar.style.width = "0%";
   progressText.textContent = type === "image" ? "Uploading image…" : "Preparing upload…";
   uploadProgress.classList.toggle("indeterminate", type === "image");
 
   try {
-    if (pendingUpload.uploaded) {
-      await publishFileToRoom(room, fileMetadata, storageType);
+    if (uploadState.uploaded) {
+      const content =
+        type === "image" ? uploadState.content : JSON.stringify(fileMetadata);
+      await publishFileToRoom(room, content, storageType);
     } else if (type === "image") {
-      const { error } = await supabase.storage.from(STORAGE_BUCKET).upload(objectPath, file, {
-        cacheControl: "600",
-        contentType: fileMetadata.contentType,
-        upsert: false,
-      });
-      if (error) throw error;
-      pendingUpload.uploaded = true;
+      uploadState.content = await imageFileToDataUrl(file);
+      uploadState.uploaded = true;
       progressBar.style.width = "100%";
-      await publishFileToRoom(room, fileMetadata, storageType);
+      await publishFileToRoom(room, uploadState.content, storageType);
     } else {
       const accessToken = await getAnonymousAccessToken();
       await new Promise((resolve, reject) => {
@@ -629,7 +666,7 @@ async function sendFile(file, type) {
             progressText.textContent = `Uploading ${percent}%`;
           },
           onSuccess: () => {
-            pendingUpload.uploaded = true;
+            uploadState.uploaded = true;
             resolve();
           },
         });
@@ -641,7 +678,7 @@ async function sendFile(file, type) {
           })
           .catch(reject);
       });
-      await publishFileToRoom(room, fileMetadata, storageType);
+      await publishFileToRoom(room, JSON.stringify(fileMetadata), storageType);
     }
 
     showToast("File shared with the room");
@@ -656,6 +693,9 @@ async function sendFile(file, type) {
     showToast(error.message || "Upload failed. Check storage setup and try again.");
   } finally {
     isUploading = false;
+    document.querySelectorAll('input[name="contentType"]').forEach((input) => {
+      input.disabled = false;
+    });
     uploadProgress.classList.remove("indeterminate");
     sendBtn.disabled = selectedMode !== "text" && !selectedUploadFile;
     selectFileBtn.disabled = false;

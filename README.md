@@ -63,11 +63,12 @@ CREATE POLICY "Public delete access" ON clips FOR DELETE USING (true);
 
 ### Image and ZIP Storage Setup
 
-Images up to 6 MB upload directly to Supabase Storage without signing in. Large ZIP
-files use resumable TUS uploads and require anonymous sign-ins. ZIPs can be up to
-5 GB, subject to your Supabase project's plan and storage limits. In Supabase, enable
-anonymous sign-ins under **Authentication > Providers > Anonymous Sign-Ins** for ZIP
-uploads, then run:
+Images are optimized in the browser and stored in the `clips` table; they do not
+require a Storage bucket or anonymous sign-ins. Source images can be up to 20 MB.
+ZIP files use resumable TUS uploads to Supabase Storage and require anonymous
+sign-ins. ZIPs can be up to 5 GB, subject to your Supabase project's plan and storage
+limits. For ZIP sharing, enable anonymous sign-ins under
+**Authentication > Providers > Anonymous Sign-Ins**, then run:
 
 ```sql
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -76,7 +77,7 @@ VALUES (
   'shared-files',
   true,
   5368709120,
-  ARRAY['image/*', 'application/zip', 'application/x-zip-compressed']
+  ARRAY['application/zip', 'application/x-zip-compressed']
 )
 ON CONFLICT (id) DO UPDATE SET
   public = EXCLUDED.public,
@@ -94,10 +95,8 @@ CREATE POLICY "Room members can delete shared files"
   USING (bucket_id = 'shared-files');
 ```
 
-The bucket is public so anyone with the room link can download its files. The 5 GB
+The bucket is public so anyone with the room link can download shared ZIPs. The 5 GB
 limit is a requested bucket limit; Supabase may enforce a lower limit on your plan.
-If you already set up the bucket, rerun the insert/delete policy statements so
-anonymous image uploads and cleanup are allowed.
 
 ### Netlify Environment Variables
 
@@ -116,7 +115,7 @@ a service-role key in the frontend):
 3. Set publish directory: `dist`
 4. Deploy!
 
-The app uses HTTP polling for room sync on Netlify. Text and file metadata are stored
-in the `clips` table; image/ZIP bytes are stored in the `shared-files` bucket. Shared
-clips expire after 10 minutes. Deleting a file clip also attempts to remove its
-stored object.
+The app uses HTTP polling for room sync on Netlify. Text and optimized image data are
+stored in the `clips` table; ZIP metadata is stored there and ZIP bytes are stored in
+the `shared-files` bucket. Shared clips expire after 10 minutes. Deleting a ZIP clip
+also attempts to remove its stored object.
