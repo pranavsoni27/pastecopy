@@ -63,10 +63,11 @@ CREATE POLICY "Public delete access" ON clips FOR DELETE USING (true);
 
 ### Image and ZIP Storage Setup
 
-Large files are uploaded directly to Supabase Storage using resumable TUS uploads;
-they do not pass through Netlify Functions. ZIPs can be up to 5 GB, subject to your
-Supabase project's plan and storage limits. In Supabase, enable anonymous sign-ins
-under **Authentication > Providers > Anonymous Sign-Ins**, then run:
+Images up to 6 MB upload directly to Supabase Storage without signing in. Large ZIP
+files use resumable TUS uploads and require anonymous sign-ins. ZIPs can be up to
+5 GB, subject to your Supabase project's plan and storage limits. In Supabase, enable
+anonymous sign-ins under **Authentication > Providers > Anonymous Sign-Ins** for ZIP
+uploads, then run:
 
 ```sql
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -84,17 +85,19 @@ ON CONFLICT (id) DO UPDATE SET
 
 DROP POLICY IF EXISTS "Room members can upload shared files" ON storage.objects;
 CREATE POLICY "Room members can upload shared files"
-  ON storage.objects FOR INSERT TO authenticated
+  ON storage.objects FOR INSERT TO anon, authenticated
   WITH CHECK (bucket_id = 'shared-files');
 
 DROP POLICY IF EXISTS "Room members can delete shared files" ON storage.objects;
 CREATE POLICY "Room members can delete shared files"
-  ON storage.objects FOR DELETE TO authenticated
+  ON storage.objects FOR DELETE TO anon, authenticated
   USING (bucket_id = 'shared-files');
 ```
 
 The bucket is public so anyone with the room link can download its files. The 5 GB
 limit is a requested bucket limit; Supabase may enforce a lower limit on your plan.
+If you already set up the bucket, rerun the insert/delete policy statements so
+anonymous image uploads and cleanup are allowed.
 
 ### Netlify Environment Variables
 

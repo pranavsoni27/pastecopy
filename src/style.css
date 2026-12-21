@@ -312,6 +312,20 @@ textarea {
   transition: width 0.15s ease;
 }
 
+.upload-progress.indeterminate .progress-bar {
+  width: 30%;
+  animation: uploadProgress 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes uploadProgress {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(220%);
+  }
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

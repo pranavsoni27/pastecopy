@@ -7,6 +7,7 @@ const SUPABASE_ANON_KEY =
   import.meta.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_";
 const STORAGE_BUCKET = "shared-files";
 const MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024;
+const MAX_IMAGE_SIZE = 6 * 1024 * 1024;
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const roomInput = document.getElementById("roomInput");
@@ -310,7 +311,6 @@ async function confirmDelete() {
     let cleanupFailed = false;
     if (asset) {
       try {
-        await getAnonymousAccessToken();
         const { error } = await supabase.storage.from(STORAGE_BUCKET).remove([asset.objectPath]);
         if (error) throw error;
       } catch (error) {
@@ -484,11 +484,11 @@ function updateComposer() {
 
   if (selectedMode === "image") {
     fileInput.accept = "image/*";
-    fileHelp.textContent = "Choose or drop an image to share it with this room.";
+    fileHelp.textContent = "Choose or drop an image up to 6 MB to share it with this room.";
     dropZoneText.textContent = "Drop an image here";
   } else if (selectedMode === "zip") {
     fileInput.accept = ".zip,application/zip,application/x-zip-compressed";
-    fileHelp.textContent = "ZIP files up to 5 GB. Large uploads can take time.";
+    fileHelp.textContent = "ZIP files up to 5 GB. Anonymous sign-ins must be enabled in Supabase.";
     dropZoneText.textContent = "Drop a ZIP file here";
   }
 
@@ -514,6 +514,11 @@ function setSelectedFile(file) {
 }
 
 function isAllowedFile(file, mode) {
+  if (mode === "image" && file.size > MAX_IMAGE_SIZE) {
+    showToast("Image files must be 6 MB or smaller");
+    return false;
+  }
+
   if (file.size > MAX_FILE_SIZE) {
     showToast("File is larger than the 5 GB limit");
     return false;
@@ -530,6 +535,20 @@ function isAllowedFile(file, mode) {
   }
 
   return true;
+}
+
+async function publishFileToRoom(room, fileMetadata, type) {
+  const response = await fetch(`/api/rooms/${encodeURIComponent(room)}/clips`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: JSON.stringify(fileMetadata), type }),
+  });
+  if (!response.ok) throw new Error(`Could not share file (HTTP ${response.status})`);
+  const data = await response.json();
+  if (currentRoom === room) {
+    renderHistory(data.clips || []);
+    lastKnownClips = data.clips || [];
+  }
 }
 
 async function sendFile(file, type) {
@@ -551,6 +570,7 @@ async function sendFile(file, type) {
       mode: type,
       room,
       objectPath: `${room}/${crypto.randomUUID()}.${fileExtension}`,
+      uploaded: false,
     };
   }
   const objectPath = pendingUpload.objectPath;
@@ -566,61 +586,63 @@ async function sendFile(file, type) {
   selectFileBtn.disabled = true;
   uploadProgress.classList.remove("hidden");
   progressBar.style.width = "0%";
-  progressText.textContent = "Preparing upload…";
+  progressText.textContent = type === "image" ? "Uploading image…" : "Preparing upload…";
+  uploadProgress.classList.toggle("indeterminate", type === "image");
 
   try {
-    const accessToken = await getAnonymousAccessToken();
-    await new Promise((resolve, reject) => {
-      const upload = new Upload(file, {
-        endpoint: `https://${projectId}.storage.supabase.co/storage/v1/upload/resumable`,
-        retryDelays: [0, 3000, 5000, 10000, 20000],
-        headers: {
-          authorization: `Bearer ${accessToken}`,
-          apikey: SUPABASE_ANON_KEY,
-          "x-upsert": "false",
-        },
-        uploadDataDuringCreation: true,
-        removeFingerprintOnSuccess: true,
-        metadata: {
-          bucketName: STORAGE_BUCKET,
-          objectName: objectPath,
-          contentType: fileMetadata.contentType,
-          cacheControl: "600",
-        },
-        chunkSize: 6 * 1024 * 1024,
-        onError: reject,
-        onProgress: (uploaded, total) => {
-          const percent = Math.floor((uploaded / total) * 100);
-          progressBar.style.width = `${percent}%`;
-          progressText.textContent = `Uploading ${percent}%`;
-        },
-        onSuccess: async () => {
-          try {
-            const response = await fetch(`/api/rooms/${encodeURIComponent(room)}/clips`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ content: JSON.stringify(fileMetadata), type: storageType }),
-            });
-            if (!response.ok) throw new Error(`Could not share file (HTTP ${response.status})`);
-            const data = await response.json();
-            if (currentRoom === room) {
-              renderHistory(data.clips || []);
-              lastKnownClips = data.clips || [];
-            }
-            resolve();
-          } catch (error) {
-            reject(error);
-          }
-        },
+    if (pendingUpload.uploaded) {
+      await publishFileToRoom(room, fileMetadata, storageType);
+    } else if (type === "image") {
+      const { error } = await supabase.storage.from(STORAGE_BUCKET).upload(objectPath, file, {
+        cacheControl: "600",
+        contentType: fileMetadata.contentType,
+        upsert: false,
       });
+      if (error) throw error;
+      pendingUpload.uploaded = true;
+      progressBar.style.width = "100%";
+      await publishFileToRoom(room, fileMetadata, storageType);
+    } else {
+      const accessToken = await getAnonymousAccessToken();
+      await new Promise((resolve, reject) => {
+        const upload = new Upload(file, {
+          endpoint: `https://${projectId}.storage.supabase.co/storage/v1/upload/resumable`,
+          retryDelays: [0, 3000, 5000, 10000, 20000],
+          headers: {
+            authorization: `Bearer ${accessToken}`,
+            apikey: SUPABASE_ANON_KEY,
+            "x-upsert": "false",
+          },
+          uploadDataDuringCreation: true,
+          removeFingerprintOnSuccess: true,
+          metadata: {
+            bucketName: STORAGE_BUCKET,
+            objectName: objectPath,
+            contentType: fileMetadata.contentType,
+            cacheControl: "600",
+          },
+          chunkSize: 6 * 1024 * 1024,
+          onError: reject,
+          onProgress: (uploaded, total) => {
+            const percent = Math.floor((uploaded / total) * 100);
+            progressBar.style.width = `${percent}%`;
+            progressText.textContent = `Uploading ${percent}%`;
+          },
+          onSuccess: () => {
+            pendingUpload.uploaded = true;
+            resolve();
+          },
+        });
 
-      upload.findPreviousUploads()
-        .then((previousUploads) => {
-          if (previousUploads.length) upload.resumeFromPreviousUpload(previousUploads[0]);
-          upload.start();
-        })
-        .catch(reject);
-    });
+        upload.findPreviousUploads()
+          .then((previousUploads) => {
+            if (previousUploads.length) upload.resumeFromPreviousUpload(previousUploads[0]);
+            upload.start();
+          })
+          .catch(reject);
+      });
+      await publishFileToRoom(room, fileMetadata, storageType);
+    }
 
     showToast("File shared with the room");
     selectedUploadFile = null;
@@ -628,11 +650,13 @@ async function sendFile(file, type) {
     fileInput.value = "";
     selectedFile.classList.add("hidden");
     uploadProgress.classList.add("hidden");
+    uploadProgress.classList.remove("indeterminate");
   } catch (error) {
     console.error("File upload error:", error);
     showToast(error.message || "Upload failed. Check storage setup and try again.");
   } finally {
     isUploading = false;
+    uploadProgress.classList.remove("indeterminate");
     sendBtn.disabled = selectedMode !== "text" && !selectedUploadFile;
     selectFileBtn.disabled = false;
   }
