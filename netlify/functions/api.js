@@ -8,6 +8,7 @@ const {
   createDownloadUrl,
   createMultipartUpload,
   deleteObject,
+  getB2ErrorMessage,
   getObjectSize,
   isValidObjectKey,
   makeObjectKey,
@@ -481,9 +482,11 @@ exports.handler = async (event) => {
   } catch (error) {
     console.error('API Error:', error);
     return {
-      statusCode: error.code === 'B2_NOT_CONFIGURED' ? 503 : 500,
+      statusCode: error.code === 'B2_NOT_CONFIGURED' || /malformed access key id/i.test(error.message || '')
+        ? 503
+        : 500,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ error: error.message })
+      body: JSON.stringify({ error: getB2ErrorMessage(error) })
     };
   }
 };
