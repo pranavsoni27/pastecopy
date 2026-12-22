@@ -485,7 +485,7 @@ function updateComposer() {
     dropZoneText.textContent = "Drop an image here";
   } else if (selectedMode === "zip") {
     fileInput.accept = ".zip,application/zip,application/x-zip-compressed";
-    fileHelp.textContent = "ZIP files up to 5 GiB. Cloudflare R2 must be configured by the site owner.";
+    fileHelp.textContent = "ZIP files up to 5 GiB. Backblaze B2 must be configured by the site owner.";
     dropZoneText.textContent = "Drop a ZIP file here";
   }
 

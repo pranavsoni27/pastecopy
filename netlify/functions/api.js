@@ -12,7 +12,7 @@ const {
   isValidObjectKey,
   makeObjectKey,
   signUploadParts,
-} = require('../../lib/r2-storage.cjs');
+} = require('../../lib/b2-storage.cjs');
 
 const supabaseUrl = process.env.SUPABASE_URL || 'https://hwpmiqmldjqjidjxivsa.supabase.co';
 const supabaseKey = process.env.SUPABASE_ANON_KEY || 'sb_publishable_JEnZMZe8A7p7ZO_OlMA7Rw_znYrGWW_';
@@ -29,15 +29,15 @@ function sanitizeRoomId(roomId) {
 function getClipType(clip) {
   if (clip.type) return clip.type;
   if (String(clip.content).startsWith('data:image/')) return 'image';
-  return parseR2Asset(clip.content) ? 'file' : 'text';
+  return parseStorageAsset(clip.content) ? 'file' : 'text';
 }
 
-function parseR2Asset(content) {
+function parseStorageAsset(content) {
   try {
     const asset = JSON.parse(content);
     if (
       asset &&
-      asset.provider === 'r2' &&
+      ['b2', 'r2'].includes(asset.provider) &&
       typeof asset.objectKey === 'string' &&
       typeof asset.fileName === 'string' &&
       Number.isFinite(asset.size)
@@ -52,12 +52,12 @@ function parseR2Asset(content) {
 
 async function cleanupR2Assets(clips) {
   for (const clip of clips || []) {
-    const asset = parseR2Asset(clip.content);
+    const asset = parseStorageAsset(clip.content);
     if (!asset || !isValidObjectKey(clip.room_id, asset.objectKey)) continue;
     try {
       await deleteObject(asset.objectKey);
     } catch (error) {
-      console.error('R2 object cleanup failed:', error);
+      console.error('B2 object cleanup failed:', error);
     }
   }
 }
@@ -203,14 +203,14 @@ async function deleteClip(roomId, clipId) {
 
   let cleanupWarning = null;
   const asset = existingClips && existingClips.length
-    ? parseR2Asset(existingClips[0].content)
+    ? parseStorageAsset(existingClips[0].content)
     : null;
   if (asset) {
     if (isValidObjectKey(id, asset.objectKey)) {
       try {
         await deleteObject(asset.objectKey);
       } catch (cleanupError) {
-        console.error('R2 object cleanup failed:', cleanupError);
+        console.error('B2 object cleanup failed:', cleanupError);
         cleanupWarning = 'ZIP object cleanup failed';
       }
     }
@@ -343,7 +343,7 @@ async function handleR2Upload(event, roomId, pathParts) {
       return response(400, { error: 'Uploaded ZIP size did not match the selected file' });
     }
     const metadata = JSON.stringify({
-      provider: 'r2',
+      provider: 'b2',
       objectKey,
       fileName,
       size: Number(fileSize),
@@ -395,7 +395,7 @@ async function getR2Download(roomId, clipId) {
     return response(410, { error: 'This ZIP share has expired' });
   }
 
-  const asset = parseR2Asset(clip.content);
+  const asset = parseStorageAsset(clip.content);
   if (!asset || !isValidObjectKey(roomId, asset.objectKey)) {
     return response(404, { error: 'ZIP file not found' });
   }
@@ -481,7 +481,7 @@ exports.handler = async (event) => {
   } catch (error) {
     console.error('API Error:', error);
     return {
-      statusCode: error.code === 'R2_NOT_CONFIGURED' ? 503 : 500,
+      statusCode: error.code === 'B2_NOT_CONFIGURED' ? 503 : 500,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ error: error.message })
     };
