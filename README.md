@@ -109,19 +109,19 @@ before sharing large files frequently.
    Set these server-side environment variables in Netlify under
    **Site configuration > Environment variables**, then redeploy:
    - `B2_ENDPOINT`: the bucket's HTTPS S3 endpoint, including `https://`
-   - `B2_REGION`: the bucket region ID, such as `us-west-004`
    - `B2_BUCKET_NAME`: the exact bucket name
    - `B2_APPLICATION_KEY_ID`: the `keyID` from the restricted application key
    - `B2_APPLICATION_KEY`: the `applicationKey` shown once at key creation
 
    Never add B2 keys to `VITE_` variables or browser code.
+   The endpoint includes the bucket region; do not add the region as a separate
+   setting. B2's S3 API uses `us-east-1` for request signing.
 
 For local development, set the same variables in PowerShell before starting the
 server:
 
 ```powershell
 $env:B2_ENDPOINT = "https://s3.us-west-004.backblazeb2.com"
-$env:B2_REGION = "us-west-004"
 $env:B2_BUCKET_NAME = "your-bucket-name"
 $env:B2_APPLICATION_KEY_ID = "your-key-id"
 $env:B2_APPLICATION_KEY = "your-application-key"
